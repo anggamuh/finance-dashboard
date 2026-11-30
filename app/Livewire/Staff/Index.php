@@ -23,12 +23,22 @@ class Index extends Component
     public $importStandard = 480;
     public $importOvertime = 0;
     public $importConfirmed = false;
+    public $importFeedback = '';
     public function importMonthly(): void {
-        $this->validate(['importText'=>'required|string|max:300000','importMonth'=>'required|date_format:Y-m','importStandard'=>'required|integer|min:1|max:1440','importOvertime'=>'required|integer|min:0|max:100000000','importConfirmed'=>'accepted']);
+        $this->importFeedback = '';
+        $this->resetErrorBag();
+        $this->validate(['importText'=>'required|string|max:300000','importMonth'=>'required|date_format:Y-m','importStandard'=>'required|integer|min:1|max:1440','importOvertime'=>'required|integer|min:0|max:100000000','importConfirmed'=>'accepted'], ['importMonth.required'=>'Pilih bulan absensi terlebih dahulu.', 'importMonth.date_format'=>'Format bulan harus YYYY-MM.', 'importText.required'=>'Tempel tabel absensi terlebih dahulu.', 'importConfirmed.accepted'=>'Centang konfirmasi sebelum import.']);
         $service=app(\App\Services\StaffMonthlyImport::class);
         $rows=$service->parse($this->importText,$this->importMonth);
-        $result=$service->save($rows,$this->importMonth,(int)$this->importStandard,(int)$this->importOvertime);
+        try {
+            $result=$service->save($rows,$this->importMonth,(int)$this->importStandard,(int)$this->importOvertime);
+        } catch (\Illuminate\Database\QueryException $e) {
+            report($e);
+            $this->addError('importText','Database gagal menyimpan import. Tidak ada perubahan yang disimpan. Hubungi admin untuk memeriksa log.');
+            return;
+        }
         $this->message='Import berhasil: '.$result['created'].' karyawan baru, '.$result['saved'].' absensi, '.$result['skipped'].' data lama dilewati.';
+        $this->importFeedback=$this->message;
         $this->date=$this->importMonth.'-01'; $this->weekStart=$this->date;
         $this->reset('importText','importConfirmed'); $this->loadDay();
     }
