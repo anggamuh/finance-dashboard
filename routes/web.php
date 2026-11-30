@@ -27,6 +27,8 @@ Route::view('/', 'welcome')->name('welcome');
 
 Route::middleware([Authenticate::class])->group(function () {
 
+    Route::get('/staff', \App\Livewire\Staff\Index::class)->name('staff.index');
+
     Route::get('/dashboard', Index::class)
         ->name('dashboard');
     Route::get('/upload', UploadIndex::class)
