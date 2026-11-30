@@ -11,7 +11,8 @@ class Index extends Component
     public $weekStart;
     public $rows = [];
     public $name = '';
-    public $hourlyRate = '';
+    public $dailyRate = '';
+    public $standardMinutes = 480;
     public $overtimeRate = '';
     #[Locked]
     public $editingId = null;
@@ -34,14 +35,14 @@ class Index extends Component
     public function editEmployee(int $id): void {
         $e = DB::table('staff_employees')->find($id);
         abort_unless($e,404);
-        $this->editingId=$id; $this->name=$e->name; $this->hourlyRate=$e->hourly_rate; $this->overtimeRate=$e->overtime_rate;
+        $this->editingId=$id; $this->name=$e->name; $this->dailyRate=$e->daily_rate ?? $e->hourly_rate * 8; $this->standardMinutes=$e->standard_minutes ?? 480; $this->overtimeRate=$e->overtime_rate;
     }
     public function saveEmployee(): void {
-        $this->validate(['name'=>'required|string|max:255','hourlyRate'=>'required|integer|min:0|max:100000000','overtimeRate'=>'required|integer|min:0|max:100000000']);
-        $data=['name'=>$this->name,'hourly_rate'=>$this->hourlyRate,'overtime_rate'=>$this->overtimeRate,'updated_at'=>now()];
+        $this->validate(['name'=>'required|string|max:255','dailyRate'=>'required|integer|min:0|max:100000000','standardMinutes'=>'required|integer|min:1|max:1440','overtimeRate'=>'required|integer|min:0|max:100000000']);
+        $data=['name'=>$this->name,'daily_rate'=>$this->dailyRate,'standard_minutes'=>$this->standardMinutes,'hourly_rate'=>(int)round($this->dailyRate * 60 / $this->standardMinutes),'overtime_rate'=>$this->overtimeRate,'updated_at'=>now()];
         if ($this->editingId) DB::table('staff_employees')->where('id',$this->editingId)->update($data);
         else DB::table('staff_employees')->insert($data+['active'=>true,'created_at'=>now()]);
-        $this->reset('name','hourlyRate','overtimeRate','editingId');
+        $this->reset('name','dailyRate','standardMinutes','overtimeRate','editingId');
         $this->loadDay(); $this->message='Karyawan disimpan.';
     }
     public function toggleEmployee(int $id): void {
@@ -65,6 +66,7 @@ class Index extends Component
                 DB::table('staff_attendance')->upsert([[
                     'employee_id'=>$id,'work_date'=>$this->date,'status'=>$row['status'],
                     'work_minutes'=>$present?(int)$row['work_minutes']:0,'overtime_minutes'=>$present?(int)$row['overtime_minutes']:0,
+                    'daily_rate'=>$existing ? $existing->daily_rate : $e->daily_rate,'standard_minutes'=>$existing ? $existing->standard_minutes : $e->standard_minutes,
                     'hourly_rate'=>$existing->hourly_rate ?? $e->hourly_rate,'overtime_rate'=>$existing->overtime_rate ?? $e->overtime_rate,
                     'note'=>$row['note'] ?? null,'created_at'=>now(),'updated_at'=>now()
                 ]],['employee_id','work_date'],['status','work_minutes','overtime_minutes','note','updated_at']);
@@ -78,7 +80,7 @@ class Index extends Component
         $end=null;
         if (!Validator::make(['week'=>$this->weekStart],['week'=>'required|date_format:Y-m-d'])->fails()) {
             $end=\Carbon\Carbon::parse($this->weekStart)->addDays(6)->toDateString();
-            $summary=DB::table('staff_attendance')->join('staff_employees','staff_employees.id','=','staff_attendance.employee_id')->whereBetween('staff_attendance.work_date',[$this->weekStart,$end])->select('staff_employees.id','staff_employees.name')->selectRaw("SUM(CASE WHEN staff_attendance.status = 'hadir' THEN 1 ELSE 0 END) AS present_days, SUM(staff_attendance.work_minutes) AS minutes, SUM(staff_attendance.overtime_minutes) AS overtime, SUM(staff_attendance.work_minutes * 1.0 * staff_attendance.hourly_rate / 60 + staff_attendance.overtime_minutes * 1.0 * staff_attendance.overtime_rate / 60) AS total")->groupBy('staff_employees.id','staff_employees.name')->orderBy('staff_employees.name')->get();
+            $summary=DB::table('staff_attendance')->join('staff_employees','staff_employees.id','=','staff_attendance.employee_id')->whereBetween('staff_attendance.work_date',[$this->weekStart,$end])->select('staff_employees.id','staff_employees.name')->selectRaw("SUM(CASE WHEN staff_attendance.status = 'hadir' THEN 1 ELSE 0 END) AS present_days, SUM(staff_attendance.work_minutes) AS minutes, SUM(staff_attendance.overtime_minutes) AS overtime, SUM(CASE WHEN staff_attendance.daily_rate IS NOT NULL AND staff_attendance.standard_minutes > 0 THEN staff_attendance.work_minutes * 1.0 * staff_attendance.daily_rate / staff_attendance.standard_minutes ELSE staff_attendance.work_minutes * 1.0 * staff_attendance.hourly_rate / 60 END + staff_attendance.overtime_minutes * 1.0 * staff_attendance.overtime_rate / 60) AS total")->groupBy('staff_employees.id','staff_employees.name')->orderBy('staff_employees.name')->get();
         }
         return view('livewire.staff.index',compact('employees','summary','end'))->layout('layouts.app');
     }
