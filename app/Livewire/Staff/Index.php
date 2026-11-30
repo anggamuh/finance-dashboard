@@ -70,6 +70,30 @@ class Index extends Component
         $this->reset('name','department','dailyRate','standardMinutes','overtimeRate','editingId');
         $this->loadDay(); $this->message='Karyawan disimpan.';
     }
+    public function deleteEmployee(int $id): void {
+        $this->resetErrorBag();
+        DB::transaction(function () use ($id) {
+            $employee = DB::table('staff_employees')->where('id',$id)->lockForUpdate()->first();
+            abort_unless($employee,404);
+            if (DB::table('staff_attendance')->where('employee_id',$id)->exists()) {
+                throw \Illuminate\Validation\ValidationException::withMessages(['deleteEmployee'=>'Karyawan memiliki riwayat absensi. Nonaktifkan karyawan untuk mempertahankan riwayat gaji.']);
+            }
+            DB::table('staff_employees')->where('id',$id)->delete();
+        });
+        if ((int)$this->editingId === $id) $this->reset('name','department','dailyRate','standardMinutes','overtimeRate','editingId');
+        unset($this->rows[$id]);
+        $this->message='Karyawan berhasil dihapus.';
+    }
+    public function deleteAttendance(int $id, string $date): void {
+        $this->resetErrorBag();
+        $this->validate(['date'=>'required|date_format:Y-m-d']);
+        abort_unless($date === $this->date,422);
+        $deleted = DB::table('staff_attendance')->where('employee_id',$id)->where('work_date',$date)->delete();
+        if (DB::table('staff_employees')->where('id',$id)->where('active',true)->exists()) {
+            $this->rows[$id]=['status'=>'','work_minutes'=>0,'overtime_minutes'=>0,'note'=>''];
+        } else unset($this->rows[$id]);
+        $this->message=$deleted ? 'Absensi berhasil dihapus. Rekap gaji diperbarui.' : 'Tidak ada absensi tersimpan pada tanggal ini.';
+    }
     public function toggleEmployee(int $id): void {
         DB::table('staff_employees')->where('id',$id)->update(['active'=>DB::raw('NOT active'),'updated_at'=>now()]);
         $this->loadDay();
@@ -101,12 +125,13 @@ class Index extends Component
     }
     public function render() {
         $employees=DB::table('staff_employees')->orderBy('name')->get();
+        $savedIds=DB::table('staff_attendance')->where('work_date',$this->date)->pluck('employee_id')->all();
         $summary=collect();
         $end=null;
         if (!Validator::make(['week'=>$this->weekStart],['week'=>'required|date_format:Y-m-d'])->fails()) {
             $end=\Carbon\Carbon::parse($this->weekStart)->addDays(6)->toDateString();
             $summary=DB::table('staff_attendance')->join('staff_employees','staff_employees.id','=','staff_attendance.employee_id')->whereBetween('staff_attendance.work_date',[$this->weekStart,$end])->select('staff_employees.id','staff_employees.name')->selectRaw("SUM(CASE WHEN staff_attendance.status = 'hadir' THEN 1 ELSE 0 END) AS present_days, SUM(staff_attendance.work_minutes) AS minutes, SUM(staff_attendance.overtime_minutes) AS overtime, SUM(CASE WHEN staff_attendance.daily_rate IS NOT NULL AND staff_attendance.standard_minutes > 0 THEN staff_attendance.work_minutes * 1.0 * staff_attendance.daily_rate / staff_attendance.standard_minutes ELSE staff_attendance.work_minutes * 1.0 * staff_attendance.hourly_rate / 60 END + staff_attendance.overtime_minutes * 1.0 * staff_attendance.overtime_rate / 60) AS total")->groupBy('staff_employees.id','staff_employees.name')->orderBy('staff_employees.name')->get();
         }
-        return view('livewire.staff.index',compact('employees','summary','end'))->layout('layouts.app');
+        return view('livewire.staff.index',compact('employees','summary','end','savedIds'))->layout('layouts.app');
     }
 }
