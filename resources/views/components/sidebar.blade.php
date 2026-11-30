@@ -154,6 +154,11 @@
             <span>Beban Operasional Detail</span>
         </a>
 
+        <div class="pt-4 px-4"><span class="text-xs font-semibold tracking-widest text-gray-400 uppercase">Kepegawaian</span></div>
+        <a href="{{ route('staff.index') }}" @click="sidebarOpen = false" class="flex items-center gap-3 px-4 py-3 rounded-xl hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-700 dark:text-white {{ request()->routeIs('staff.*') ? 'bg-emerald-500 text-white' : '' }}">
+            <x-heroicon-o-document-text class="w-6 h-6 text-emerald-600" />
+            <span>Absensi &amp; Gaji</span>
+        </a>
     </nav>
 
     {{-- FOOTER --}}

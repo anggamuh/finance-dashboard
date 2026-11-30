@@ -1,0 +1,85 @@
+<?php
+namespace App\Livewire\Staff;
+use Livewire\Component;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Validator;
+use Livewire\Attributes\Locked;
+
+class Index extends Component
+{
+    public $date;
+    public $weekStart;
+    public $rows = [];
+    public $name = '';
+    public $hourlyRate = '';
+    public $overtimeRate = '';
+    #[Locked]
+    public $editingId = null;
+    public $message = '';
+    public function mount(): void {
+        $this->date = now('Asia/Jakarta')->toDateString();
+        $this->weekStart = $this->date;
+        $this->loadDay();
+    }
+    public function updatedDate(): void { $this->loadDay(); }
+    public function loadDay(): void {
+        $this->validate(['date'=>'required|date_format:Y-m-d']);
+        $saved = DB::table('staff_attendance')->where('work_date',$this->date)->get()->keyBy('employee_id');
+        $this->rows = [];
+        foreach (DB::table('staff_employees')->where(fn($q)=>$q->where('active',true)->orWhereIn('id',$saved->keys()->all()))->orderBy('name')->get() as $e) {
+            $a = $saved->get($e->id);
+            $this->rows[$e->id] = ['status'=>$a->status ?? '', 'work_minutes'=>$a->work_minutes ?? 0,'overtime_minutes'=>$a->overtime_minutes ?? 0,'note'=>$a->note ?? ''];
+        }
+    }
+    public function editEmployee(int $id): void {
+        $e = DB::table('staff_employees')->find($id);
+        abort_unless($e,404);
+        $this->editingId=$id; $this->name=$e->name; $this->hourlyRate=$e->hourly_rate; $this->overtimeRate=$e->overtime_rate;
+    }
+    public function saveEmployee(): void {
+        $this->validate(['name'=>'required|string|max:255','hourlyRate'=>'required|integer|min:0|max:100000000','overtimeRate'=>'required|integer|min:0|max:100000000']);
+        $data=['name'=>$this->name,'hourly_rate'=>$this->hourlyRate,'overtime_rate'=>$this->overtimeRate,'updated_at'=>now()];
+        if ($this->editingId) DB::table('staff_employees')->where('id',$this->editingId)->update($data);
+        else DB::table('staff_employees')->insert($data+['active'=>true,'created_at'=>now()]);
+        $this->reset('name','hourlyRate','overtimeRate','editingId');
+        $this->loadDay(); $this->message='Karyawan disimpan.';
+    }
+    public function toggleEmployee(int $id): void {
+        DB::table('staff_employees')->where('id',$id)->update(['active'=>DB::raw('NOT active'),'updated_at'=>now()]);
+        $this->loadDay();
+    }
+    public function markAllPresent(): void {
+        foreach ($this->rows as &$row) { if ($row['status']==='') $row['status']='hadir'; }
+    }
+    public function saveDay(): void {
+        $this->validate(['date'=>'required|date_format:Y-m-d','rows'=>'array','rows.*.status'=>'nullable|in:hadir,izin,sakit,alpa,libur','rows.*.work_minutes'=>'required|integer|min:0|max:1440','rows.*.overtime_minutes'=>'required|integer|min:0|max:1440','rows.*.note'=>'nullable|string|max:255']);
+        DB::transaction(function () {
+            foreach ($this->rows as $id=>$row) {
+                if (empty($row['status'])) continue;
+                $e=DB::table('staff_employees')->where('id',$id)->lockForUpdate()->first();
+                abort_unless($e,422);
+                $existing=DB::table('staff_attendance')->where('employee_id',$id)->where('work_date',$this->date)->first();
+                abort_unless($e->active || $existing,422);
+                $present=$row['status']==='hadir';
+                if ($present && ((int)$row['work_minutes']+(int)$row['overtime_minutes']>1440 || (int)$row['work_minutes']===0)) throw \Illuminate\Validation\ValidationException::withMessages(["rows.$id.work_minutes"=>'Jam kerja wajib diisi dan total maksimal 24 jam.']);
+                DB::table('staff_attendance')->upsert([[
+                    'employee_id'=>$id,'work_date'=>$this->date,'status'=>$row['status'],
+                    'work_minutes'=>$present?(int)$row['work_minutes']:0,'overtime_minutes'=>$present?(int)$row['overtime_minutes']:0,
+                    'hourly_rate'=>$existing->hourly_rate ?? $e->hourly_rate,'overtime_rate'=>$existing->overtime_rate ?? $e->overtime_rate,
+                    'note'=>$row['note'] ?? null,'created_at'=>now(),'updated_at'=>now()
+                ]],['employee_id','work_date'],['status','work_minutes','overtime_minutes','note','updated_at']);
+            }
+        });
+        $this->loadDay(); $this->message='Absensi disimpan.';
+    }
+    public function render() {
+        $employees=DB::table('staff_employees')->orderBy('name')->get();
+        $summary=collect();
+        $end=null;
+        if (!Validator::make(['week'=>$this->weekStart],['week'=>'required|date_format:Y-m-d'])->fails()) {
+            $end=\Carbon\Carbon::parse($this->weekStart)->addDays(6)->toDateString();
+            $summary=DB::table('staff_attendance')->join('staff_employees','staff_employees.id','=','staff_attendance.employee_id')->whereBetween('work_date',[$this->weekStart,$end])->select('staff_employees.id','staff_employees.name')->selectRaw("SUM(CASE WHEN status = 'hadir' THEN 1 ELSE 0 END) AS present_days, SUM(work_minutes) AS minutes, SUM(overtime_minutes) AS overtime, SUM(work_minutes * 1.0 * hourly_rate / 60 + overtime_minutes * 1.0 * overtime_rate / 60) AS total")->groupBy('staff_employees.id','staff_employees.name')->orderBy('staff_employees.name')->get();
+        }
+        return view('livewire.staff.index',compact('employees','summary','end'))->layout('layouts.app');
+    }
+}
