@@ -5,7 +5,7 @@
     <section class="bg-white dark:bg-gray-800 rounded-xl shadow-sm p-4 sm:p-6 space-y-4">
         <h2 class="font-bold text-lg">Import absensi bulanan</h2>
         <p class="text-sm text-gray-500">Salin tabel Excel (termasuk judul kolom) atau tabel Markdown, lalu tempel di bawah. H = hadir, S = sakit, I = izin, A = alpa, C = cuti, L = libur. Sel kosong diabaikan; absensi yang sudah tersimpan tidak ditimpa.</p>
-        <form wire:submit="importMonthly" class="space-y-3">
+        <form wire:submit.prevent="importMonthly" novalidate class="space-y-3">
             <div class="grid gap-3 sm:grid-cols-3">
                 <label>Bulan<input type="month" wire:model="importMonth" required class="w-full rounded-lg border dark:bg-gray-900"></label>
                 <label>Standar kerja (menit/hari)<input type="number" min="1" max="1440" wire:model="importStandard" required class="w-full rounded-lg border dark:bg-gray-900"></label>
@@ -13,7 +13,16 @@
             </div>
             <textarea wire:model="importText" rows="8" required maxlength="300000" class="w-full rounded-lg border dark:bg-gray-900 font-mono text-sm" placeholder="Tempel tabel beserta header Nama Karyawan, Bagian, 1, 2, ..., Gaji Harian"></textarea>
             <label class="flex gap-2 items-start"><input type="checkbox" wire:model="importConfirmed" required> Saya konfirmasi bulan, gaji, dan asumsi semua H bekerja penuh sesuai standar; lembur 0 dan status lain tanpa upah reguler. Koreksi jam aktual setelah import.</label>
-            <button class="app-btn-primary" wire:loading.attr="disabled">Import data</button>
+            <div role="alert" aria-live="polite">
+                @foreach(['importMonth','importStandard','importOvertime','importText','importConfirmed'] as $field)
+                    @error($field)<p class="text-red-600 dark:text-red-400 text-sm">{{ $message }}</p>@enderror
+                @endforeach
+            </div>
+            @if($importFeedback)<p role="status" class="text-emerald-600">{{ $importFeedback }}</p>@endif
+            <button type="button" wire:click="importMonthly" class="app-btn-primary" wire:loading.attr="disabled" wire:target="importMonthly">
+                <span wire:loading.remove wire:target="importMonthly">Import data</span>
+                <span wire:loading wire:target="importMonthly">Sedang mengimpor...</span>
+            </button>
         </form>
     </section>
     <section class="bg-white dark:bg-gray-800 rounded-xl shadow-sm p-4 sm:p-6 space-y-4">
