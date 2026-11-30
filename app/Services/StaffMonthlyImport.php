@@ -28,11 +28,14 @@ class StaffMonthlyImport
             $cells = array_map(fn($v)=>trim(str_replace('**','',(string)$v)), $cells);
             if ($header===null) {
                 $header = array_map(fn($v)=>mb_strtolower(ltrim($v, "\xEF\xBB\xBF")),$cells);
+                $nonEmpty = array_filter($header,fn($v)=>$v!=='');
+                if (count($nonEmpty)!==count(array_unique($nonEmpty))) $this->fail('Header memiliki kolom duplikat.');
                 foreach (['nama karyawan','bagian','gaji harian','1'] as $required) {
                     if (!in_array($required,$header,true)) $this->fail('Kolom wajib: Nama Karyawan, Bagian, tanggal 1–31, Gaji Harian.');
                 }
                 continue;
             }
+            if (count($cells) !== count($header)) $this->fail('Jumlah kolom berbeda dari header. Salin tabel lengkap termasuk sel kosong.');
             $row = [];
             foreach ($header as $i=>$key) if ($key!=='') $row[$key]=$cells[$i]??'';
             $name = $row['nama karyawan'];
@@ -63,6 +66,7 @@ class StaffMonthlyImport
         return DB::transaction(function () use ($rows,$month,$standard,$overtime) {
             $created=0; $saved=0; $skipped=0;
             foreach ($rows as $row) {
+                if ($row['rate'] * 60 / $standard > 4294967295) $this->fail('Tarif per jam melebihi batas: '.$row['name']);
                 $matches=DB::table('staff_employees')->whereRaw('LOWER(name) = ?', [mb_strtolower($row['name'])])->lockForUpdate()->get();
                 if ($matches->count()>1) $this->fail('Nama master ambigu: '.$row['name']);
                 $e=$matches->first();

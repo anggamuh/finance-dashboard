@@ -24,6 +24,13 @@ class Index extends Component
     public $importOvertime = 0;
     public $importConfirmed = false;
     public $importFeedback = '';
+    public $employeeSearch = '';
+    #[Locked]
+    public $loadedDate;
+    public function cancelEmployee(): void {
+        $this->reset('name','department','dailyRate','standardMinutes','overtimeRate','editingId');
+        $this->resetErrorBag();
+    }
     public function importMonthly(): void {
         $this->importFeedback = '';
         $this->resetErrorBag();
@@ -45,11 +52,13 @@ class Index extends Component
     public function mount(): void {
         $this->date = now('Asia/Jakarta')->toDateString();
         $this->weekStart = $this->date;
+        $this->importMonth = substr($this->date,0,7);
         $this->loadDay();
     }
     public function updatedDate(): void { $this->loadDay(); }
     public function loadDay(): void {
         $this->validate(['date'=>'required|date_format:Y-m-d']);
+        $this->loadedDate = $this->date;
         $saved = DB::table('staff_attendance')->where('work_date',$this->date)->get()->keyBy('employee_id');
         $this->rows = [];
         foreach (DB::table('staff_employees')->where(fn($q)=>$q->where('active',true)->orWhereIn('id',$saved->keys()->all()))->orderBy('name')->get() as $e) {
@@ -63,7 +72,12 @@ class Index extends Component
         $this->editingId=$id; $this->name=$e->name; $this->department=$e->department ?? ''; $this->dailyRate=$e->daily_rate ?? $e->hourly_rate * 8; $this->standardMinutes=$e->standard_minutes ?? 480; $this->overtimeRate=$e->overtime_rate;
     }
     public function saveEmployee(): void {
+        $this->name = trim((string)$this->name);
         $this->validate(['name'=>'required|string|max:255','department'=>'nullable|string|max:255','dailyRate'=>'required|integer|min:0|max:100000000','standardMinutes'=>'required|integer|min:1|max:1440','overtimeRate'=>'required|integer|min:0|max:100000000']);
+        if (DB::table('staff_employees')->whereRaw('LOWER(name) = ?', [mb_strtolower($this->name)])->when($this->editingId,fn($q)=>$q->where('id','!=',$this->editingId))->exists()) {
+            $this->addError('name','Nama karyawan sudah terdaftar. Gunakan nama yang unik.'); return;
+        }
+        if ($this->dailyRate * 60 / $this->standardMinutes > 4294967295) { $this->addError('dailyRate','Tarif per jam melebihi batas penyimpanan.'); return; }
         $data=['name'=>$this->name,'department'=>$this->department,'daily_rate'=>$this->dailyRate,'standard_minutes'=>$this->standardMinutes,'hourly_rate'=>(int)round($this->dailyRate * 60 / $this->standardMinutes),'overtime_rate'=>$this->overtimeRate,'updated_at'=>now()];
         if ($this->editingId) DB::table('staff_employees')->where('id',$this->editingId)->update($data);
         else DB::table('staff_employees')->insert($data+['active'=>true,'created_at'=>now()]);
@@ -87,7 +101,7 @@ class Index extends Component
     public function deleteAttendance(int $id, string $date): void {
         $this->resetErrorBag();
         $this->validate(['date'=>'required|date_format:Y-m-d']);
-        abort_unless($date === $this->date,422);
+        abort_unless($date === $this->date && $date === $this->loadedDate,422);
         $deleted = DB::table('staff_attendance')->where('employee_id',$id)->where('work_date',$date)->delete();
         if (DB::table('staff_employees')->where('id',$id)->where('active',true)->exists()) {
             $this->rows[$id]=['status'=>'','work_minutes'=>0,'overtime_minutes'=>0,'note'=>''];
@@ -99,10 +113,18 @@ class Index extends Component
         $this->loadDay();
     }
     public function markAllPresent(): void {
-        foreach ($this->rows as &$row) { if ($row['status']==='') $row['status']='hadir'; }
+        $standards=DB::table('staff_employees')->whereIn('id',array_keys($this->rows))->pluck('standard_minutes','id');
+        foreach ($this->rows as $id=>&$row) {
+            if (empty($row['status'])) {
+                $row['status']='hadir';
+                $row['work_minutes']=$standards[$id] ?? 480;
+            }
+        }
+        unset($row);
     }
     public function saveDay(): void {
         $this->validate(['date'=>'required|date_format:Y-m-d','rows'=>'array','rows.*.status'=>'nullable|in:hadir,izin,sakit,alpa,cuti,libur','rows.*.work_minutes'=>'required|integer|min:0|max:1440','rows.*.overtime_minutes'=>'required|integer|min:0|max:1440','rows.*.note'=>'nullable|string|max:255']);
+        if ($this->loadedDate !== $this->date) { $this->addError('date','Muat ulang tanggal sebelum menyimpan.'); return; }
         DB::transaction(function () {
             foreach ($this->rows as $id=>$row) {
                 if (empty($row['status'])) continue;
@@ -125,13 +147,14 @@ class Index extends Component
     }
     public function render() {
         $employees=DB::table('staff_employees')->orderBy('name')->get();
-        $savedIds=DB::table('staff_attendance')->where('work_date',$this->date)->pluck('employee_id')->all();
+        $savedIds=DB::table('staff_attendance')->where('work_date',$this->loadedDate)->pluck('employee_id')->all();
+        $visibleEmployees=$employees->filter(fn($e)=>$this->employeeSearch === '' || str_contains(mb_strtolower($e->name.' '.($e->department??'')),mb_strtolower((string)$this->employeeSearch)));
         $summary=collect();
         $end=null;
         if (!Validator::make(['week'=>$this->weekStart],['week'=>'required|date_format:Y-m-d'])->fails()) {
             $end=\Carbon\Carbon::parse($this->weekStart)->addDays(6)->toDateString();
             $summary=DB::table('staff_attendance')->join('staff_employees','staff_employees.id','=','staff_attendance.employee_id')->whereBetween('staff_attendance.work_date',[$this->weekStart,$end])->select('staff_employees.id','staff_employees.name')->selectRaw("SUM(CASE WHEN staff_attendance.status = 'hadir' THEN 1 ELSE 0 END) AS present_days, SUM(staff_attendance.work_minutes) AS minutes, SUM(staff_attendance.overtime_minutes) AS overtime, SUM(CASE WHEN staff_attendance.daily_rate IS NOT NULL AND staff_attendance.standard_minutes > 0 THEN staff_attendance.work_minutes * 1.0 * staff_attendance.daily_rate / staff_attendance.standard_minutes ELSE staff_attendance.work_minutes * 1.0 * staff_attendance.hourly_rate / 60 END + staff_attendance.overtime_minutes * 1.0 * staff_attendance.overtime_rate / 60) AS total")->groupBy('staff_employees.id','staff_employees.name')->orderBy('staff_employees.name')->get();
         }
-        return view('livewire.staff.index',compact('employees','summary','end','savedIds'))->layout('layouts.app');
+        return view('livewire.staff.index',compact('employees','visibleEmployees','summary','end','savedIds'))->layout('layouts.app');
     }
 }
