@@ -78,7 +78,7 @@ class Index extends Component
         $end=null;
         if (!Validator::make(['week'=>$this->weekStart],['week'=>'required|date_format:Y-m-d'])->fails()) {
             $end=\Carbon\Carbon::parse($this->weekStart)->addDays(6)->toDateString();
-            $summary=DB::table('staff_attendance')->join('staff_employees','staff_employees.id','=','staff_attendance.employee_id')->whereBetween('work_date',[$this->weekStart,$end])->select('staff_employees.id','staff_employees.name')->selectRaw("SUM(CASE WHEN status = 'hadir' THEN 1 ELSE 0 END) AS present_days, SUM(work_minutes) AS minutes, SUM(overtime_minutes) AS overtime, SUM(work_minutes * 1.0 * hourly_rate / 60 + overtime_minutes * 1.0 * overtime_rate / 60) AS total")->groupBy('staff_employees.id','staff_employees.name')->orderBy('staff_employees.name')->get();
+            $summary=DB::table('staff_attendance')->join('staff_employees','staff_employees.id','=','staff_attendance.employee_id')->whereBetween('staff_attendance.work_date',[$this->weekStart,$end])->select('staff_employees.id','staff_employees.name')->selectRaw("SUM(CASE WHEN staff_attendance.status = 'hadir' THEN 1 ELSE 0 END) AS present_days, SUM(staff_attendance.work_minutes) AS minutes, SUM(staff_attendance.overtime_minutes) AS overtime, SUM(staff_attendance.work_minutes * 1.0 * staff_attendance.hourly_rate / 60 + staff_attendance.overtime_minutes * 1.0 * staff_attendance.overtime_rate / 60) AS total")->groupBy('staff_employees.id','staff_employees.name')->orderBy('staff_employees.name')->get();
         }
         return view('livewire.staff.index',compact('employees','summary','end'))->layout('layouts.app');
     }
