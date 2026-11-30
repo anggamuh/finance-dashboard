@@ -4,14 +4,15 @@
     @if($errors->any())<div role="alert" class="text-red-500">@foreach($errors->all() as $error)<p>{{ $error }}</p>@endforeach</div>@endif
     <section class="bg-white dark:bg-gray-800 rounded-xl shadow-sm p-4 sm:p-6 space-y-4">
         <h2 class="font-bold text-lg">Data karyawan</h2>
-        <form wire:submit="saveEmployee" class="grid gap-3 sm:grid-cols-4 items-end">
+        <form wire:submit="saveEmployee" class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 items-end">
             <label>Nama<input wire:model="name" class="w-full rounded-lg border dark:bg-gray-900" required></label>
-            <label>Gaji / jam (Rp)<input type="number" min="0" wire:model="hourlyRate" class="w-full rounded-lg border dark:bg-gray-900" required></label>
+            <label>Gaji / hari (Rp)<input type="number" min="0" wire:model="dailyRate" class="w-full rounded-lg border dark:bg-gray-900" required></label>
+            <label>Standar kerja (menit/hari)<input type="number" min="1" max="1440" wire:model="standardMinutes" class="w-full rounded-lg border dark:bg-gray-900" required><small class="text-gray-500">8 jam = 480 menit</small></label>
             <label>Lembur / jam (Rp)<input type="number" min="0" wire:model="overtimeRate" class="w-full rounded-lg border dark:bg-gray-900" required></label>
             <button class="app-btn-primary" wire:loading.attr="disabled">{{ $editingId ? 'Update' : 'Tambah karyawan' }}</button>
         </form>
-        <div class="overflow-x-auto"><table class="w-full text-sm text-left"><thead><tr><th>Nama</th><th>Gaji/jam</th><th>Lembur/jam</th><th>Aksi</th></tr></thead><tbody>
-        @foreach($employees as $e)<tr wire:key="employee-{{ $e->id }}" class="border-b dark:border-gray-700"><td class="py-3">{{ $e->name }} {{ $e->active ? '' : '(Nonaktif)' }}</td><td>Rp {{ number_format($e->hourly_rate,0,',','.') }}</td><td>Rp {{ number_format($e->overtime_rate,0,',','.') }}</td><td><button type="button" wire:click="editEmployee({{ $e->id }})" class="text-emerald-600 mr-3">Edit</button><button type="button" wire:confirm="Perubahan status akan memuat ulang absensi." wire:click="toggleEmployee({{ $e->id }})">{{ $e->active ? 'Nonaktifkan' : 'Aktifkan' }}</button></td></tr>@endforeach
+        <div class="overflow-x-auto"><table class="w-full text-sm text-left"><thead><tr><th>Nama</th><th>Gaji/hari</th><th>Standar kerja</th><th>Lembur/jam</th><th>Aksi</th></tr></thead><tbody>
+        @foreach($employees as $e)<tr wire:key="employee-{{ $e->id }}" class="border-b dark:border-gray-700"><td class="py-3">{{ $e->name }} {{ $e->active ? '' : '(Nonaktif)' }}</td><td>Rp {{ number_format($e->daily_rate ?? $e->hourly_rate * 8,0,',','.') }} @if($e->daily_rate === null)<small>(estimasi lama)</small>@endif</td><td>{{ number_format(($e->standard_minutes ?? 480)/60,2,',','.') }} jam</td><td>Rp {{ number_format($e->overtime_rate,0,',','.') }}</td><td><button type="button" wire:click="editEmployee({{ $e->id }})" class="text-emerald-600 mr-3">Edit</button><button type="button" wire:confirm="Perubahan status akan memuat ulang absensi." wire:click="toggleEmployee({{ $e->id }})">{{ $e->active ? 'Nonaktifkan' : 'Aktifkan' }}</button></td></tr>@endforeach
         </tbody></table></div>
     </section>
     <section class="bg-white dark:bg-gray-800 rounded-xl shadow-sm p-4 sm:p-6 space-y-4">
@@ -35,7 +36,7 @@
     <section class="bg-white dark:bg-gray-800 rounded-xl shadow-sm p-4 sm:p-6 space-y-4">
         <h2 class="font-bold text-lg">Rekap gaji 7 hari</h2>
         <label>Awal periode <input type="date" wire:model.live="weekStart" class="rounded-lg border dark:bg-gray-900"></label>
-        @if($end)<p class="text-sm text-gray-500">Sampai {{ $end }} • Estimasi berdasarkan jam aktual, belum merupakan pembayaran atau transaksi.</p>@endif
+        @if($end)<p class="text-sm text-gray-500">Sampai {{ $end }} • Gaji harian × menit kerja / standar menit + lembur. Data lama tetap memakai tarif per jam tersimpan. Belum merupakan pembayaran atau transaksi.</p>@endif
         <div class="overflow-x-auto"><table class="w-full min-w-[600px] text-sm text-left"><thead><tr><th>Nama</th><th>Hadir</th><th>Jam reguler</th><th>Jam lembur</th><th>Estimasi gaji</th></tr></thead><tbody>
         @forelse($summary as $s)<tr class="border-b dark:border-gray-700"><td class="py-3">{{ $s->name }}</td><td>{{ $s->present_days }}</td><td>{{ number_format($s->minutes/60,2,',','.') }}</td><td>{{ number_format($s->overtime/60,2,',','.') }}</td><td>Rp {{ number_format($s->total,0,',','.') }}</td></tr>
         @empty<tr><td colspan="5" class="py-6">Belum ada absensi pada periode ini.</td></tr>@endforelse
