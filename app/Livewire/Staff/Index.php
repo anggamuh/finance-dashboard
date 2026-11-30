@@ -17,6 +17,21 @@ class Index extends Component
     #[Locked]
     public $editingId = null;
     public $message = '';
+    public $department = '';
+    public $importText = '';
+    public $importMonth = '';
+    public $importStandard = 480;
+    public $importOvertime = 0;
+    public $importConfirmed = false;
+    public function importMonthly(): void {
+        $this->validate(['importText'=>'required|string|max:300000','importMonth'=>'required|date_format:Y-m','importStandard'=>'required|integer|min:1|max:1440','importOvertime'=>'required|integer|min:0|max:100000000','importConfirmed'=>'accepted']);
+        $service=app(\App\Services\StaffMonthlyImport::class);
+        $rows=$service->parse($this->importText,$this->importMonth);
+        $result=$service->save($rows,$this->importMonth,(int)$this->importStandard,(int)$this->importOvertime);
+        $this->message='Import berhasil: '.$result['created'].' karyawan baru, '.$result['saved'].' absensi, '.$result['skipped'].' data lama dilewati.';
+        $this->date=$this->importMonth.'-01'; $this->weekStart=$this->date;
+        $this->reset('importText','importConfirmed'); $this->loadDay();
+    }
     public function mount(): void {
         $this->date = now('Asia/Jakarta')->toDateString();
         $this->weekStart = $this->date;
@@ -35,14 +50,14 @@ class Index extends Component
     public function editEmployee(int $id): void {
         $e = DB::table('staff_employees')->find($id);
         abort_unless($e,404);
-        $this->editingId=$id; $this->name=$e->name; $this->dailyRate=$e->daily_rate ?? $e->hourly_rate * 8; $this->standardMinutes=$e->standard_minutes ?? 480; $this->overtimeRate=$e->overtime_rate;
+        $this->editingId=$id; $this->name=$e->name; $this->department=$e->department ?? ''; $this->dailyRate=$e->daily_rate ?? $e->hourly_rate * 8; $this->standardMinutes=$e->standard_minutes ?? 480; $this->overtimeRate=$e->overtime_rate;
     }
     public function saveEmployee(): void {
-        $this->validate(['name'=>'required|string|max:255','dailyRate'=>'required|integer|min:0|max:100000000','standardMinutes'=>'required|integer|min:1|max:1440','overtimeRate'=>'required|integer|min:0|max:100000000']);
-        $data=['name'=>$this->name,'daily_rate'=>$this->dailyRate,'standard_minutes'=>$this->standardMinutes,'hourly_rate'=>(int)round($this->dailyRate * 60 / $this->standardMinutes),'overtime_rate'=>$this->overtimeRate,'updated_at'=>now()];
+        $this->validate(['name'=>'required|string|max:255','department'=>'nullable|string|max:255','dailyRate'=>'required|integer|min:0|max:100000000','standardMinutes'=>'required|integer|min:1|max:1440','overtimeRate'=>'required|integer|min:0|max:100000000']);
+        $data=['name'=>$this->name,'department'=>$this->department,'daily_rate'=>$this->dailyRate,'standard_minutes'=>$this->standardMinutes,'hourly_rate'=>(int)round($this->dailyRate * 60 / $this->standardMinutes),'overtime_rate'=>$this->overtimeRate,'updated_at'=>now()];
         if ($this->editingId) DB::table('staff_employees')->where('id',$this->editingId)->update($data);
         else DB::table('staff_employees')->insert($data+['active'=>true,'created_at'=>now()]);
-        $this->reset('name','dailyRate','standardMinutes','overtimeRate','editingId');
+        $this->reset('name','department','dailyRate','standardMinutes','overtimeRate','editingId');
         $this->loadDay(); $this->message='Karyawan disimpan.';
     }
     public function toggleEmployee(int $id): void {
@@ -53,7 +68,7 @@ class Index extends Component
         foreach ($this->rows as &$row) { if ($row['status']==='') $row['status']='hadir'; }
     }
     public function saveDay(): void {
-        $this->validate(['date'=>'required|date_format:Y-m-d','rows'=>'array','rows.*.status'=>'nullable|in:hadir,izin,sakit,alpa,libur','rows.*.work_minutes'=>'required|integer|min:0|max:1440','rows.*.overtime_minutes'=>'required|integer|min:0|max:1440','rows.*.note'=>'nullable|string|max:255']);
+        $this->validate(['date'=>'required|date_format:Y-m-d','rows'=>'array','rows.*.status'=>'nullable|in:hadir,izin,sakit,alpa,cuti,libur','rows.*.work_minutes'=>'required|integer|min:0|max:1440','rows.*.overtime_minutes'=>'required|integer|min:0|max:1440','rows.*.note'=>'nullable|string|max:255']);
         DB::transaction(function () {
             foreach ($this->rows as $id=>$row) {
                 if (empty($row['status'])) continue;
