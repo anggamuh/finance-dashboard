@@ -19,15 +19,15 @@ class StaffMonthlyImport
         $result = [];
         $names = [];
         $daysInMonth = \Carbon\Carbon::createFromFormat('!Y-m', $month)->daysInMonth;
-        foreach (preg_split('/\R/u', trim($text)) as $line) {
+        foreach (preg_split('/\R/u', trim($text, "\r\n")) as $line) {
             if (trim($line)==='') continue;
-            $line = trim($line);
+            $line = trim($line, " \r\n");
             $cells = str_starts_with($line,'|')
                 ? explode('|', substr($line,1,str_ends_with($line,'|')?-1:null))
                 : (str_contains($line,"\t") ? explode("\t",$line) : str_getcsv($line,',','"',''));
             $cells = array_map(fn($v)=>trim(str_replace('**','',(string)$v)), $cells);
             if ($header===null) {
-                $header = array_map(fn($v)=>mb_strtolower($v),$cells);
+                $header = array_map(fn($v)=>mb_strtolower(ltrim($v, "\xEF\xBB\xBF")),$cells);
                 foreach (['nama karyawan','bagian','gaji harian','1'] as $required) {
                     if (!in_array($required,$header,true)) $this->fail('Kolom wajib: Nama Karyawan, Bagian, tanggal 1–31, Gaji Harian.');
                 }
