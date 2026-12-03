@@ -30,7 +30,7 @@ class FinkamiMonitorController extends Controller
                 $error = 'Koneksi FinKami tidak tersedia.';
             } catch (RuntimeException $e) {
                 // Never expose upstream exception text or credentials.
-                $error = $e::class === RuntimeException::class ? $e->getMessage() : 'Laporan tidak tersedia.';
+                $error = $e instanceof \App\Services\FinkamiReportException ? $e->getMessage() : 'Laporan tidak tersedia.';
             }
         }
         return response()->view('finkami.monitor', compact('filters', 'report', 'error'))
