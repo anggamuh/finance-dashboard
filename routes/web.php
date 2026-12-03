@@ -27,6 +27,8 @@ Route::view('/', 'welcome')->name('welcome');
 
 Route::middleware([Authenticate::class])->group(function () {
 
+    Route::get('/marketplace', \App\Http\Controllers\FinkamiMonitorController::class)->middleware('throttle:12,1')->name('finkami.index');
+
     Route::get('/staff', \App\Livewire\Staff\Index::class)->name('staff.index');
 
     Route::get('/dashboard', Index::class)
