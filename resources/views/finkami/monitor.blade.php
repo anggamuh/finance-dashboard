@@ -5,6 +5,7 @@
     <section class="fk">
         <span class="fk-tag">FINKAMI / READ ONLY</span>
         <h1>Marketplace Analytics</h1>
+        <p><a style="color:#059669;text-decoration:underline" href="{{ route('finkami.reconciliation') }}">Rekonsiliasi Shopee vs FinKami →</a></p>
         <p class="fk-muted">Monitoring seluruh toko. Pengelolaan data tetap di FinKami.</p>
         <div class="fk-panel">
             <form method="GET" action="{{ route('finkami.index') }}">
