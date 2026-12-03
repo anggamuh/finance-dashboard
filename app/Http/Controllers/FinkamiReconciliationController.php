@@ -25,12 +25,16 @@ class FinkamiReconciliationController extends Controller
             if ($summary) {
                 try {
                     if (\Carbon\Carbon::parse($summary['from'])->diffInDays(\Carbon\Carbon::parse($summary['to'])) > 31 || $summary['from'] > $summary['to']) {
-                        throw new \RuntimeException('Invalid period');
+                        throw new \App\Services\FinkamiReportException('Periode PDF harus valid dan maksimal 32 hari.');
                     }
                     $report = $monitor->report([
                         'from' => $summary['from'], 'to' => $summary['to'],
-                        'date_basis' => 'payout_date', 'calculation_basis' => 'order_based',
+                        'date_basis' => 'payout_date',
                     ]);
+                } catch (\App\Services\FinkamiReportException $e) {
+                    $error = $e->getMessage();
+                } catch (\Illuminate\Http\Client\ConnectionException $e) {
+                    $error = 'Koneksi ke FinKami gagal atau timeout. Coba lagi nanti.';
                 } catch (\Throwable $e) {
                     $error = 'Laporan FinKami tidak tersedia untuk periode PDF. Periksa koneksi dan basis laporan.';
                 }

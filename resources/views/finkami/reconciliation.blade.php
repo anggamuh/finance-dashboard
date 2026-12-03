@@ -34,19 +34,20 @@
                 @php
                     $stores = data_get($report,'data.scope.included_stores',[]);
                     $statements = data_get($report,'data.combined',[]);
-                    $single = is_array($stores) && count($stores) === 1;
+                    $single = is_array($stores) && count($stores) === 1 && strtolower((string) data_get($stores, '0.marketplace')) === 'shopee';
                 @endphp
                 <div class="fr-panel">
                     <h2>Perbandingan FinKami</h2>
-                    <p>Basis yang diminta: payout_date / order_based. Waktu data: {{ $report['generated_at'] ?? 'Tidak tersedia' }}</p>
+                    <p>Basis yang diminta: tanggal dana dilepas (payout_date). Waktu data: {{ $report['generated_at'] ?? 'Tidak tersedia' }}</p>
                     <p class="fr-alert">Pastikan toko dan basis yang dikembalikan API sama dengan PDF. Selisih berikut bukan bukti penyebab per pesanan.</p>
                     @if (!$single)
-                        <p>Perbandingan dinonaktifkan: laporan API tidak menunjukkan tepat satu toko. Jangan membandingkan laporan gabungan beberapa toko dengan satu PDF.</p>
+                        <p>Perbandingan dinonaktifkan: laporan API tidak menunjukkan tepat satu toko Shopee. Jangan membandingkan laporan gabungan beberapa toko dengan satu PDF.</p>
                     @else
                         @foreach ($stores as $store)
                             <p>Toko: {{ $store['name'] ?? 'Tidak diketahui' }} · {{ $store['marketplace'] ?? 'Tidak diketahui' }}</p>
                         @endforeach
                         @foreach ($statements as $statement)
+                            @continue(str_contains((string) ($statement['basis'] ?? ''), 'unsettled'))
                             <h2>{{ $statement['label'] ?? $statement['basis'] ?? 'Laporan API' }}</h2>
                             <div class="fr-scroll"><table><thead><tr><th>Komponen pembanding</th><th>Shopee</th><th>FinKami</th><th>Selisih F - S</th></tr></thead><tbody>
                             @foreach (['gross_revenue'=>['Harga produk vs omzet','product'],'net_revenue'=>['Penghasilan vs pendapatan bersih','income']] as $field => [$label,$key])
