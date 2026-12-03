@@ -48,6 +48,11 @@
             <span>Laporan Kas &amp; Bank</span>
         </a>
 
+        <a href="{{ route('finkami.index') }}" @click="sidebarOpen = false" class="flex items-center gap-3 px-4 py-3 rounded-xl hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-700 dark:text-white {{ request()->routeIs('finkami.index') ? 'bg-emerald-500 text-white' : '' }}">
+            <x-heroicon-o-chart-bar class="w-6 h-6 text-emerald-600" />
+            <span>Marketplace Analytics</span>
+        </a>
+
         {{-- Dashboard --}}
         <a href="{{ route('dashboard') }}" @click="sidebarOpen = false"
             class="flex items-center gap-3 px-4 py-3 rounded-xl transition text-gray-700 dark:text-white
