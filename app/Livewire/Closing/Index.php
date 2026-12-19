@@ -4,6 +4,7 @@ namespace App\Livewire\Closing;
 
 use App\Models\ClosingStock;
 use App\Models\InternalOperationalCost;
+use App\Models\InternalOperationalCostItem;
 use App\Models\Revenue;
 use App\Models\Transaction;
 use Barryvdh\DomPDF\Facade\Pdf;
@@ -82,12 +83,23 @@ class Index extends Component
                 })
                 ->sum('debit');
 
-            $stockIn = InternalOperationalCost::whereYear(
-                'transaction_date',
-                $this->year
-            )
+            // Stok masuk mengikuti seluruh rincian item pada satu bon.
+            // Baris header hanya menyimpan item pertama untuk kompatibilitas
+            // database lama, jadi qty header tidak boleh ikut dihitung untuk
+            // bon yang sudah memiliki detail agar tidak terjadi hitung ganda.
+            $stockInDetails = InternalOperationalCostItem::whereHas('cost', function ($query) use ($month) {
+                $query->whereYear('transaction_date', $this->year)
+                    ->whereMonth('transaction_date', $month);
+            })->sum('qty');
+
+            // Data lama sebelum fitur multi-item tidak memiliki baris detail.
+            // Tetap gunakan qty header untuk transaksi legacy tersebut.
+            $legacyStockIn = InternalOperationalCost::whereDoesntHave('items')
+                ->whereYear('transaction_date', $this->year)
                 ->whereMonth('transaction_date', $month)
                 ->sum('qty');
+
+            $stockIn = (float) $stockInDetails + (float) $legacyStockIn;
 
             $stockOut = Revenue::whereYear(
                 'date_from',
