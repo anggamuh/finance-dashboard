@@ -1,7 +1,7 @@
 <div class="space-y-6 text-gray-800 dark:text-white staff-workspace" x-data="{ tab: 'daily' }">
     <header class="staff-hero">
         <div><small>FINANCE / KEPEGAWAIAN</small><h1 class="text-2xl font-bold sm:text-3xl">Absensi &amp; Gaji</h1><p>Kelola kehadiran, karyawan, dan estimasi penggajian dalam satu tempat.</p></div>
-        <span>{{ $date }}</span>
+        <div class="flex flex-wrap items-center gap-3"><a href="{{ route('staff.payroll') }}" class="rounded-lg bg-emerald-100 px-4 py-2 text-sm font-semibold text-emerald-900 hover:bg-white">Payroll, Premi & Slip PDF →</a><span>{{ $date }}</span></div>
     </header>
     <div class="staff-metrics">
         <div class="app-card staff-metric"><small>Karyawan aktif</small><strong>{{ $employees->where('active',true)->count() }}</strong></div>
