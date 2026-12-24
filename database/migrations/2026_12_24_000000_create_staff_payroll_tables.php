@@ -24,7 +24,7 @@ return new class extends Migration
             $table->date('period_start')->unique();
             $table->date('period_end');
             $table->unsignedBigInteger('gross_total')->default(0);
-            $table->unsignedBigInteger('adjustment_total')->default(0);
+            $table->bigInteger('adjustment_total')->default(0);
             $table->unsignedBigInteger('net_total')->default(0);
             $table->foreignId('finalized_by')->nullable()->constrained('users')->nullOnDelete();
             $table->timestamp('finalized_at');
