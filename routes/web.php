@@ -31,6 +31,9 @@ Route::middleware([Authenticate::class])->group(function () {
     Route::get('/marketplace', \App\Http\Controllers\FinkamiMonitorController::class)->middleware('throttle:12,1')->name('finkami.index');
 
     Route::get('/staff', \App\Livewire\Staff\Index::class)->name('staff.index');
+    Route::get('/staff/payroll', \App\Livewire\Staff\Payroll::class)->name('staff.payroll');
+    Route::get('/staff/payroll/{runId}/slips', [\App\Http\Controllers\StaffPayrollPdfController::class, 'slips'])->whereNumber('runId')->name('staff.payroll.slips');
+    Route::get('/staff/payroll/{runId}/receipt', [\App\Http\Controllers\StaffPayrollPdfController::class, 'receipt'])->whereNumber('runId')->name('staff.payroll.receipt');
 
     Route::get('/dashboard', Index::class)
         ->name('dashboard');
