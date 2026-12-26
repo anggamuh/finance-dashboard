@@ -47,3 +47,11 @@ php artisan test --filter='OutboundTest|AuthenticationTest|RegistrationTest'
 ```
 
 Tes koneksi memakai respons simulasi. Kamera fisik dan akses Apps Script perlu dites setelah server dikonfigurasi. Untuk kembali ke versi sebelumnya, pertahankan tabel dan cadangan sampai data dipastikan aman. Rollback migrasi menghapus salinan harian dan peran.
+
+## Mode layar penuh dan rekap
+
+- Pilih ikon layar penuh di atas kamera. Jika browser membatasi layar penuh, panel mengisi area halaman. Tombol keluar mengembalikan tampilan biasa tanpa menghentikan kamera.
+- Indikator Tetap nyala berarti permintaan menjaga layar aktif berhasil. Ikuti HP berarti pengaturan daya perangkat tetap berlaku. Berpindah halaman atau menyembunyikan tab akan menghentikan kamera dan melepas pengunci layar.
+- Jika satu resi terdaftar di tepat satu toko lain, scanner meminta konfirmasi. Pilihan Pindah & simpan mengubah toko untuk scan selanjutnya. Jika belum ada daftar atau ada lebih dari satu kecocokan, periksa toko yang dipilih secara manual. Preferensi ini dapat diubah di Pengaturan.
+- Laporan menampilkan volume per tanggal dari CSV bulan terpilih. Tanggal yang belum pernah disinkronkan tidak disertakan.
+- Pilih Closing, toko dan tanggal, lalu Cetak / PDF. Untuk arsip akhir, pastikan antrean sudah kosong, segarkan data, lalu pilih Simpan sebagai PDF di dialog cetak bila tersedia.
