@@ -1,0 +1,179 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use Carbon\CarbonImmutable;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Validation\ValidationException;
+
+class OutboundController extends Controller
+{
+    private const CODE = 'regex:/^[A-Z0-9][A-Z0-9._-]{4,59}$/D';
+
+    private const NAMES = ['SS', 'Shopee Niia', 'MR Shopee', 'TikTok Grosir'];
+
+    public function sync(Request $request)
+    {
+        $payload = $request->validate([
+            'date' => ['required', 'date_format:dmY'],
+            'action' => ['required', 'in:read,create,add,undo'],
+            'items' => ['required_if:action,add,undo', 'array', 'max:30'],
+            'items.*' => ['array:shop,folder,code'],
+            'items.*.shop' => ['required', 'integer', 'between:0,3'],
+            'items.*.code' => ['required', 'string', self::CODE],
+            'items.*.folder' => ['required', 'string', 'regex:/^[a-zA-Z0-9][a-zA-Z0-9 ._-]{0,39}$/D'],
+        ]);
+        foreach ($payload['items'] ?? [] as $i => $item) {
+            $payload['items'][$i]['shop'] = (int) $item['shop'];
+        }
+
+        return $this->process($payload, $request->user()->id);
+    }
+
+    public function import(Request $request)
+    {
+        $payload = $request->validate([
+            'date' => ['required', 'date_format:dmY'],
+            'shop' => ['required', 'integer', 'between:0,3'],
+            'codes' => ['present', 'array', 'max:10000'],
+            'codes.*' => ['string', self::CODE],
+        ]);
+
+        return $this->process(['action' => 'import'] + $payload, $request->user()->id);
+    }
+
+    private function process(array $payload, int $user)
+    {
+        $date = CarbonImmutable::createFromFormat('dmY', $payload['date'])->toDateString();
+        $lock = Cache::lock('outbound:'.$date, 70);
+        if (! $lock->get()) {
+            return response()->json(['error' => 'Sedang sinkronisasi. Coba lagi sebentar.'], 409);
+        }
+        try {
+            $record = DB::table('outbound_days')->where('day', $date)->first();
+            $data = $record ? json_decode($record->stores, true) : array_fill(0, 4, ['scan' => [], 'online' => []]);
+            $owners = json_decode($record->operators ?? '{}', true);
+            $imports = json_decode($record->imports ?? '{}', true);
+            $action = $payload['action'];
+            $items = $payload['items'] ?? [];
+            $result = [];
+            $remote = config('outbound.url') || config('outbound.key');
+
+            // Never replace local scans with a Sheets snapshot (or vice versa) after a configuration change.
+            if ($record && (bool) $record->uses_sheets !== $remote && collect($data)->contains(fn ($store) => ! empty($store['scan']))) {
+                throw ValidationException::withMessages(['source' => 'Sumber scan berubah. Periksa data hari ini sebelum beralih.']);
+            }
+
+            if ($action === 'undo') {
+                abort_unless(count($items) === 1, 422);
+                $item = $items[0];
+                $owner = $owners[$item['code']] ?? null;
+                abort_unless($owner && $owner['user'] === $user && $owner['shop'] === $item['shop']
+                    && $owner['folder'] === $item['folder'], 403);
+            }
+
+            if ($action === 'import') {
+                if ($payload['codes']) {
+                    $imports[$payload['shop']] = array_values(array_unique($payload['codes']));
+                } else {
+                    unset($imports[$payload['shop']]);
+                }
+            } elseif ($remote) {
+                $reply = $this->sheets($payload);
+                $data = $reply['data'];
+                $result = $reply['result'];
+            } elseif ($action === 'add') {
+                foreach ($items as $item) {
+                    $shop = $item['shop'];
+                    $existing = collect($data)->search(fn ($store) => in_array($item['code'], $store['scan'], true));
+                    if ($existing === false) {
+                        $data[$shop]['scan'][] = $item['code'];
+                        $result[] = 'ok';
+                    } else {
+                        $result[] = $existing === $shop ? 'exists' : 'other';
+                    }
+                }
+            } elseif ($action === 'undo') {
+                $shop = $item['shop'];
+                $data[$shop]['scan'] = array_values(array_diff($data[$shop]['scan'], [$item['code']]));
+            }
+
+            if ($action === 'add') {
+                foreach ($items as $i => $item) {
+                    if (($result[$i] ?? null) === 'ok') {
+                        $owners[$item['code']] = ['user' => $user, 'shop' => $item['shop'], 'folder' => $item['folder'], 'time' => now('Asia/Jakarta')->format('H:i:s')];
+                    }
+                }
+            }
+            foreach ($owners as $code => $owner) {
+                if (! in_array((string) $code, $data[$owner['shop']]['scan'], true)) {
+                    unset($owners[$code]);
+                }
+            }
+
+            $snapshot = ['uses_sheets' => $remote, 'stores' => json_encode($data, JSON_THROW_ON_ERROR), 'operators' => json_encode($owners, JSON_THROW_ON_ERROR), 'imports' => json_encode($imports, JSON_THROW_ON_ERROR)];
+            if (! $record || $action !== 'read' || $data !== json_decode($record->stores, true) || $owners !== json_decode($record->operators, true)) {
+                DB::table('outbound_days')->updateOrInsert(['day' => $date], $snapshot + ['updated_at' => now()]);
+            }
+            foreach ($data as $i => &$store) {
+                $store['imported'] = isset($imports[$i]);
+                $store['online'] = $imports[$i] ?? $store['online'];
+                $store['times'] = array_map(fn ($code) => $owners[$code]['time'] ?? null, $store['scan']);
+            }
+
+            return response()->json(['ok' => true, 'data' => $data, 'result' => $result]);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    private function sheets(array $payload): array
+    {
+        $url = config('outbound.url');
+        $key = config('outbound.key');
+        if (! $key || ! preg_match('~^https://script\.google\.com/macros/s/[\w-]+/exec$~D', (string) $url)) {
+            throw ValidationException::withMessages(['sheets' => 'Periksa konfigurasi Sheets di server.']);
+        }
+        try {
+            $reply = Http::timeout(35)->connectTimeout(6)->post($url, $payload + ['key' => $key])->json();
+        } catch (ConnectionException) {
+            $reply = null;
+        }
+        if (empty($reply['ok']) || ! is_array($reply['data'] ?? null) || count($reply['data']) !== 4 || ! is_array($reply['result'] ?? null)) {
+            throw ValidationException::withMessages(['sheets' => $reply['error'] ?? 'Gagal menghubungi Sheets. Coba lagi.']);
+        }
+        foreach ($reply['data'] as $store) {
+            if (! is_array($store['scan'] ?? null) || ! is_array($store['online'] ?? null)) {
+                throw ValidationException::withMessages(['sheets' => 'Respons Sheets tidak lengkap.']);
+            }
+        }
+
+        return $reply;
+    }
+
+    public function report(string $month)
+    {
+        abort_unless(preg_match('/^\d{4}-(0[1-9]|1[0-2])$/D', $month), 404);
+        $start = CarbonImmutable::parse($month.'-01');
+
+        return response()->streamDownload(function () use ($start) {
+            $out = fopen('php://output', 'w');
+            fputcsv($out, ['Tanggal', 'Toko', 'Scan', 'Online', 'Cocok', 'Belum scan', 'Di luar daftar'], ',', '"', '');
+            $days = DB::table('outbound_days')->whereBetween('day', [$start->toDateString(), $start->endOfMonth()->toDateString()])->orderBy('day')->cursor();
+            foreach ($days as $day) {
+                $imports = json_decode($day->imports, true);
+                foreach (json_decode($day->stores, true) as $i => $store) {
+                    $online = array_unique($imports[$i] ?? $store['online']);
+                    $scan = array_unique($store['scan']);
+                    $matches = count(array_intersect($scan, $online));
+                    fputcsv($out, [$day->day, self::NAMES[$i], count($scan), count($online), $online ? $matches : '', $online ? count($online) - $matches : '', $online ? count($scan) - $matches : ''], ',', '"', '');
+                }
+            }
+            fclose($out);
+        }, "outbound-{$month}.csv", ['Content-Type' => 'text/csv']);
+    }
+}

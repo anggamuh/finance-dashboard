@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\ReportPdfController;
+use App\Http\Controllers\OutboundController;
 use App\Livewire\Accounts\Index as AccountIndex;
 use App\Livewire\Accurate\Index as AccurateIndex;
 use App\Livewire\Closing\Index as ClosingIndex;
@@ -26,6 +27,22 @@ use Illuminate\Support\Facades\Route;
 Route::view('/', 'welcome')->name('welcome');
 
 Route::middleware([Authenticate::class])->group(function () {
+    Route::view('/workspace', 'workspace')->name('workspace');
+    Route::prefix('outbound')->middleware('can:outbound')->name('outbound.')->group(function () {
+        Route::redirect('/', '/outbound/dashboard');
+        Route::get('/reports/{month}', [OutboundController::class, 'report'])->name('report');
+        Route::post('/sync', [OutboundController::class, 'sync'])->middleware('throttle:120,1')->name('sync');
+        Route::post('/import', [OutboundController::class, 'import'])->middleware('throttle:10,1')->name('import');
+        Route::view('/{page}', 'outbound')
+            ->whereIn('page', ['dashboard', 'scanner', 'history', 'monitoring', 'closing', 'reports', 'settings'])
+            ->name('page');
+    });
+});
+
+Route::middleware([Authenticate::class, 'can:finance'])->group(function () {
+    Route::redirect('/finance/dashboard', '/dashboard');
+    Route::redirect('/finance/payroll', '/staff/payroll');
+    Route::redirect('/finance/attendance', '/staff');
 
     Route::match(['get', 'post'], '/marketplace/reconciliation', \App\Http\Controllers\FinkamiReconciliationController::class)->middleware('throttle:6,1')->name('finkami.reconciliation');
     Route::get('/marketplace', \App\Http\Controllers\FinkamiMonitorController::class)->middleware('throttle:12,1')->name('finkami.index');
