@@ -1482,7 +1482,7 @@
                     <a href="https://shopee.co.id/secondstar.store" target="_blank" rel="noopener" class="btn btn-coral btn-sm">Belanja di Shopee</a>
                     @if (Route::has('login'))
                         @auth
-                            <a href="{{ url('/dashboard') }}" class="btn btn-outline btn-sm">Dashboard</a>
+                            <a href="{{ route('workspace') }}" class="btn btn-outline btn-sm">Dashboard</a>
                         @else
                         @endauth
                     @endif
@@ -1498,7 +1498,7 @@
                     <a href="https://shopee.co.id/secondstar.store" target="_blank" rel="noopener" class="btn btn-coral">Belanja di Shopee</a>
                     @if (Route::has('login'))
                         @auth
-                            <a href="{{ url('/dashboard') }}" class="btn btn-outline">Dashboard</a>
+                            <a href="{{ route('workspace') }}" class="btn btn-outline">Dashboard</a>
                         @endauth
                     @endif
                 </nav>

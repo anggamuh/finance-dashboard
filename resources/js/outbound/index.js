@@ -1,0 +1,618 @@
+import './style.css';
+import template from './outbound.html?raw';
+const root = document.querySelector('#app').dataset;
+const pages = [
+    'scanner',
+    'dashboard',
+    'history',
+    'settings',
+    'monitoring',
+    'closing',
+    'reports',
+];
+const titles = [
+    'Scanner',
+    'Dashboard',
+    'Riwayat',
+    'Pengaturan',
+    'Monitoring',
+    'Closing',
+    'Laporan',
+];
+const logKey = 'outbound-log-' + root.user;
+const configKey = 'outbound-config-' + root.user;
+import { createApp, h } from 'vue/dist/vue.esm-bundler.js';
+import { scan } from './scanner.js';
+import {
+    PackageOpen,
+    Sheet,
+    Clock3,
+    ChevronRight,
+    ScanLine,
+    Settings,
+    LayoutDashboard,
+    History,
+    RefreshCw,
+    Keyboard,
+    Zap,
+    ZapOff,
+    ScanBarcode,
+} from 'lucide';
+const icons = {
+    PackageOpen,
+    Sheet,
+    Clock3,
+    ChevronRight,
+    ScanLine,
+    Settings,
+    LayoutDashboard,
+    History,
+    RefreshCw,
+    Keyboard,
+    Zap,
+    ZapOff,
+    ScanBarcode,
+};
+const today = () =>
+    new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Jakarta' });
+const clock = () =>
+    new Date().toLocaleTimeString('id-ID', { timeZone: 'Asia/Jakarta' });
+let controls,
+    ctx,
+    session = 0;
+const blank = () => Array.from({ length: 4 }, () => ({ scan: [], online: [] }));
+const app = createApp({
+    template,
+    data: () => ({
+        date: today(),
+        root,
+        titles,
+        pages,
+        sheets: root.sheets === '1',
+        page: pages.indexOf(root.page),
+        shop: 0,
+        names: ['SS', 'Shopee Niia', 'MR Shopee', 'TikTok Grosir'],
+        cfg: JSON.parse(localStorage.getItem(configKey) || 'null') || {
+            folders: ['SHOPEE.SS', 'SHOPEE.NIIA', 'MR SHOPEE', 'TIKTOK GROSIR'],
+            sound: true,
+            vibrate: true,
+        },
+        rows: JSON.parse(localStorage.getItem(logKey) || '[]'),
+        cache: {},
+        updated: '',
+        error: '',
+        msg: '',
+        busy: false,
+        starting: false,
+        spx: true,
+        active: false,
+        light: false,
+        manual: false,
+        input: '',
+        query: '',
+    }),
+    computed: {
+        summary() {
+            return (this.cache[this.day] || blank()).map((d, i) => {
+                const scan = new Set(d.scan),
+                    online = new Set(d.online);
+                const match = [...online].filter((c) => scan.has(c)).length;
+                return {
+                    name: this.names[i],
+                    scan: scan.size,
+                    online: online.size,
+                    match,
+                };
+            });
+        },
+        day() {
+            return this.date.split('-').reverse().join('');
+        },
+        history() {
+            return this.rows.filter(
+                (r) => r.date === this.day && r.shop === this.shop,
+            );
+        },
+        visibleHistory() {
+            return this.history.filter((r) =>
+                r.code.includes(this.query.trim().toUpperCase()),
+            );
+        },
+        clearable() {
+            return this.visibleHistory.filter((r) =>
+                ['Tersimpan', 'Sudah ada', 'Cek toko lain'].includes(r.state),
+            );
+        },
+        pending() {
+            return this.rows.filter((r) => r.state === 'Antre');
+        },
+        current() {
+            return (this.cache[this.day] || blank())[this.shop];
+        },
+        scans() {
+            return new Set(this.current.scan);
+        },
+        online() {
+            return new Set(this.current.online);
+        },
+        matched() {
+            return [...this.online].filter((c) => this.scans.has(c)).length;
+        },
+        lists() {
+            return this.online.size
+                ? [
+                      [
+                          'Belum discan',
+                          [...this.online].filter((c) => !this.scans.has(c)),
+                      ],
+                      [
+                          'Di luar daftar online',
+                          [...this.scans].filter((c) => !this.online.has(c)),
+                      ],
+                  ]
+                : [];
+        },
+    },
+    watch: {
+        cfg: {
+            deep: true,
+            handler(v) {
+                localStorage.setItem(configKey, JSON.stringify(v));
+            },
+        },
+        date() {
+            this.updated = '';
+            this.msg = '';
+            this.sync();
+        },
+    },
+    mounted() {
+        window.addEventListener('popstate', () =>
+            this.go(pages.indexOf(location.pathname.split('/').pop()), false),
+        );
+        window.addEventListener('pagehide', () => this.stop());
+        window.addEventListener('online', () => this.sync());
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) this.stop();
+            else this.sync();
+        });
+        setInterval(() => {
+            if (
+                !document.hidden &&
+                (this.pending.length || [1, 4, 5].includes(this.page))
+            )
+                this.sync();
+        }, 15000);
+        this.sync();
+    },
+    methods: {
+        go(i, push = true) {
+            if (i < 0) return;
+            this.stop();
+            this.query = '';
+            this.page = i;
+            this.msg = '';
+            window.scrollTo(0, 0);
+            if (push && location.pathname.split('/').pop() !== pages[i])
+                window.history.pushState({}, '', root.base + '/' + pages[i]);
+            this.sync();
+        },
+        async api(body, path = 'sync') {
+            const response = await fetch(root.base + '/' + path, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Accept: 'application/json',
+                    'X-CSRF-TOKEN': document.querySelector(
+                        'meta[name=csrf-token]',
+                    ).content,
+                },
+                body: JSON.stringify(body),
+                signal: AbortSignal.timeout(45000),
+            });
+            if ([401, 419].includes(response.status))
+                throw Error(
+                    'Sesi habis. Masuk kembali dengan akun yang sama untuk mengirim antrean.',
+                );
+            if (
+                !response.ok &&
+                response.status !== 422 &&
+                response.status !== 409
+            )
+                throw Error(
+                    'Permintaan gagal (' +
+                        response.status +
+                        '). Periksa akses dan jaringan.',
+                );
+            const j = await response.json();
+            if (!j.ok)
+                throw Error(j.error || j.message || 'Sinkronisasi gagal');
+            return j;
+        },
+        async loadExcel(event) {
+            const file = event.target.files[0];
+            event.target.value = '';
+            if (!file || this.busy) return;
+            const shop = this.shop,
+                date = this.day;
+            this.busy = true;
+            this.error = '';
+            try {
+                let codes = [];
+                if (file.size > 10 * 1024 * 1024)
+                    throw Error('Ukuran maksimum 10 MB.');
+                const { default: read } = await import('read-excel-file');
+                const rows = await read(file);
+                const header = rows[0] || [];
+                const col = header.findIndex((c) =>
+                    [
+                        'noresi',
+                        'nomorresi',
+                        'trackingnumber',
+                        'trackingno',
+                    ].includes(
+                        String(c)
+                            .toLowerCase()
+                            .replace(/[^a-z]/g, ''),
+                    ),
+                );
+                if (col < 0)
+                    throw Error(
+                        'Kolom No. Resi tidak ditemukan di baris pertama.',
+                    );
+                const values = rows
+                    .slice(1)
+                    .map((r) => r[col])
+                    .filter(
+                        (v) =>
+                            v != null &&
+                            String(v).trim() &&
+                            String(v).trim() !== '-',
+                    );
+                if (values.some((v) => typeof v === 'number'))
+                    throw Error(
+                        'Ubah kolom resi ke teks agar nol di depan tetap utuh.',
+                    );
+                codes = [
+                    ...new Set(
+                        values.map((v) => String(v).trim().toUpperCase()),
+                    ),
+                ];
+                if (
+                    !codes.length ||
+                    codes.some((c) => !/^[A-Z0-9][A-Z0-9._-]{4,59}$/.test(c))
+                )
+                    throw Error('Periksa nomor resi pada file.');
+                await this.applyOnline(shop, date, codes);
+            } catch (e) {
+                this.error = e.message;
+            } finally {
+                this.busy = false;
+            }
+        },
+        async applyOnline(shop, date, codes) {
+            const action = codes.length
+                ? 'Gunakan ' +
+                  codes.length +
+                  ' resi unik dari Excel menggantikan daftar online di dashboard'
+                : 'Hapus daftar impor dashboard dan kembali ke sumber awal';
+            if (
+                !confirm(
+                    action +
+                        ' untuk ' +
+                        this.names[shop] +
+                        ' · ' +
+                        date +
+                        '? Google Sheets tidak berubah.',
+                )
+            )
+                return;
+            this.busy = true;
+            try {
+                const j = await this.api({ date, shop, codes }, 'import');
+                this.cache[date] = j.data;
+                this.updated = clock();
+            } catch (e) {
+                this.error = e.message;
+            } finally {
+                this.busy = false;
+            }
+        },
+        save() {
+            localStorage.setItem(logKey, JSON.stringify(this.rows));
+        },
+        async sync(create = false) {
+            if (this.busy || !this.day) return;
+            this.busy = true;
+            this.error = '';
+            const selected = this.day;
+            try {
+                const dates = [
+                    ...new Set([this.day, ...this.pending.map((r) => r.date)]),
+                ];
+                for (const date of dates) {
+                    try {
+                        if (create === true && date === this.day)
+                            await this.api({ action: 'create', date });
+                        const items = this.pending
+                            .filter((r) => r.date === date)
+                            .reverse()
+                            .slice(0, 30);
+                        const j = await this.api({
+                            action: items.length ? 'add' : 'read',
+                            date,
+                            items: items.map(({ code, shop, folder }) => ({
+                                code,
+                                shop,
+                                folder,
+                            })),
+                        });
+                        items.forEach((r, i) => {
+                            r.state =
+                                {
+                                    ok: 'Tersimpan',
+                                    exists: 'Sudah ada',
+                                    other: 'Cek toko lain',
+                                }[j.result[i]] || 'Antre';
+                            if (['exists', 'other'].includes(j.result[i])) {
+                                this.msg =
+                                    'Duplikat · ' +
+                                    r.code +
+                                    (j.result[i] === 'other'
+                                        ? ' di toko lain'
+                                        : '');
+                                this.feedback(false);
+                            } else if (
+                                j.result[i] === 'ok' &&
+                                this.msg.startsWith(r.code)
+                            )
+                                this.msg = r.code + ' · Tersimpan';
+                        });
+                        this.cache[date] = j.data;
+                        this.save();
+                        if (date === this.day) this.updated = clock();
+                    } catch (e) {
+                        this.error = navigator.onLine
+                            ? e.message
+                            : 'Offline. Antrean tetap di perangkat.';
+                    }
+                }
+            } finally {
+                this.busy = false;
+            }
+            if (selected !== this.day) return this.sync();
+            if (!this.error && this.pending.length)
+                setTimeout(() => this.sync(), 300);
+        },
+        clearHistory() {
+            const remove = new Set(this.clearable);
+            if (this.busy || !remove.size) return;
+            const scope = this.query.trim()
+                ? ' yang cocok dengan pencarian'
+                : '';
+            const note =
+                'Data server dan antrean tetap ada. Scan yang dihapus tidak bisa diurungkan dari HP.';
+            if (
+                !confirm(
+                    'Hapus ' +
+                        remove.size +
+                        ' riwayat' +
+                        scope +
+                        ' dari HP ini?\n' +
+                        this.names[this.shop] +
+                        ' · ' +
+                        this.date.split('-').reverse().join('/') +
+                        '\n' +
+                        note,
+                )
+            )
+                return;
+            const next = this.rows.filter((r) => !remove.has(r));
+            try {
+                localStorage.setItem(logKey, JSON.stringify(next));
+            } catch {
+                this.msg = 'Riwayat gagal dihapus. Cek penyimpanan browser.';
+                return;
+            }
+            this.rows = next;
+            this.msg = remove.size + ' riwayat dihapus dari HP ini.';
+        },
+        async undo(r) {
+            if (!confirm('Urungkan ' + r.code + '?')) return;
+            this.busy = true;
+            try {
+                if (r.state === 'Tersimpan') {
+                    const j = await this.api({
+                        action: 'undo',
+                        items: [
+                            { shop: r.shop, folder: r.folder, code: r.code },
+                        ],
+                        date: r.date,
+                    });
+                    this.cache[r.date] = j.data;
+                }
+                this.rows.splice(this.rows.indexOf(r), 1);
+                this.save();
+            } catch (e) {
+                this.error = e.message;
+            } finally {
+                this.busy = false;
+            }
+        },
+        unlock() {
+            try {
+                const Audio = window.AudioContext || window.webkitAudioContext;
+                if (!Audio) return;
+                ctx ??= new Audio();
+                ctx.resume().catch(() => {});
+                const source = ctx.createBufferSource();
+                source.buffer = ctx.createBuffer(1, 1, ctx.sampleRate);
+                source.connect(ctx.destination);
+                source.start();
+            } catch {}
+        },
+        feedback(ok) {
+            if (this.cfg.vibrate) navigator.vibrate?.(ok ? 45 : [95, 75, 95]);
+            if (!this.cfg.sound) return;
+            this.unlock();
+            if (!ctx) return;
+            for (let i = 0; i < (ok ? 1 : 2); i++) {
+                const t = ctx.currentTime + i * 0.205,
+                    o = ctx.createOscillator(),
+                    g = ctx.createGain();
+                o.type = 'triangle';
+                o.frequency.value = ok ? 1480 : 560;
+                g.gain.setValueAtTime(0, t);
+                g.gain.linearRampToValueAtTime(0.48, t + 0.008);
+                g.gain.setValueAtTime(0.45, t + 0.115);
+                g.gain.linearRampToValueAtTime(0, t + 0.15);
+                o.connect(g);
+                g.connect(ctx.destination);
+                o.start(t);
+                o.stop(t + 0.16);
+            }
+        },
+        add(raw) {
+            const code = raw.trim().toUpperCase(),
+                folder = this.cfg.folders[this.shop];
+            if (
+                !/^\d{8}$/.test(this.day) ||
+                (this.sheets && !this.day.endsWith('2026')) ||
+                !/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$/.test(folder)
+            ) {
+                this.msg = this.sheets
+                    ? 'Cek tanggal tahun 2026 dan nama folder'
+                    : 'Cek tanggal dan nama folder';
+                return;
+            }
+            if (!/^[A-Z0-9][A-Z0-9._-]{4,59}$/.test(code)) {
+                this.msg = 'Format bukan nomor resi. Coba barcode lain.';
+                this.feedback(false);
+                return;
+            }
+            const other = this.rows.find(
+                (r) => r.date === this.day && r.code === code,
+            );
+            if (
+                other ||
+                this.cache[this.day]?.some((s) => s.scan.includes(code))
+            ) {
+                this.msg = 'Duplikat · ' + code;
+                this.feedback(false);
+                return;
+            }
+            this.rows.unshift({
+                date: this.day,
+                time: clock(),
+                shop: this.shop,
+                folder,
+                code,
+                state: 'Antre',
+            });
+            try {
+                this.save();
+            } catch {
+                this.rows.shift();
+                this.stop();
+                this.error = 'Penyimpanan HP penuh. Scan gagal.';
+                return;
+            }
+            this.msg = code + ' · Masuk antrean HP';
+            this.feedback(true);
+            this.sync();
+        },
+        async start() {
+            const id = ++session;
+            this.starting = true;
+            this.msg = '';
+            this.unlock();
+            let stream;
+            try {
+                stream = await navigator.mediaDevices.getUserMedia({
+                    audio: false,
+                    video: {
+                        facingMode: { ideal: 'environment' },
+                        width: { ideal: 1920 },
+                        height: { ideal: 1080 },
+                    },
+                });
+                const track = stream.getVideoTracks()[0],
+                    cap = track.getCapabilities?.() || {};
+                if (cap.focusMode?.includes('continuous'))
+                    await track
+                        .applyConstraints({
+                            advanced: [{ focusMode: 'continuous' }],
+                        })
+                        .catch(() => {});
+                if (id !== session) {
+                    stream.getTracks().forEach((t) => t.stop());
+                    return;
+                }
+                const video = this.$refs.video;
+                video.srcObject = stream;
+                await video.play();
+                if (id !== session) {
+                    stream.getTracks().forEach((t) => t.stop());
+                    return;
+                }
+                this.active = true;
+                const cancel = scan(video, this.spx, (code) => this.add(code));
+                controls = {
+                    stop() {
+                        cancel();
+                        stream.getTracks().forEach((t) => t.stop());
+                        video.srcObject = null;
+                    },
+                    switchTorch: cap.torch
+                        ? (value) =>
+                              track.applyConstraints({
+                                  advanced: [{ torch: value }],
+                              })
+                        : null,
+                };
+            } catch {
+                stream?.getTracks().forEach((t) => t.stop());
+                this.active = false;
+                this.msg =
+                    'Kamera belum bisa dibuka. Izinkan akses kamera atau gunakan Manual.';
+            } finally {
+                this.starting = false;
+            }
+        },
+        stop() {
+            session++;
+            controls?.stop();
+            controls = null;
+            this.active = this.light = false;
+        },
+        async torch() {
+            try {
+                if (!controls?.switchTorch) throw Error();
+                await controls.switchTorch(!this.light);
+                this.light = !this.light;
+            } catch {
+                this.msg = 'Nyalakan kamera dulu. Senter perlu dukungan HP.';
+            }
+        },
+    },
+});
+app.component('i-c', {
+    props: ['n'],
+    render() {
+        return h(
+            'svg',
+            {
+                width: 21,
+                height: 21,
+                viewBox: '0 0 24 24',
+                fill: 'none',
+                stroke: 'currentColor',
+                'stroke-width': 1.9,
+                'stroke-linecap': 'round',
+                'stroke-linejoin': 'round',
+            },
+            icons[this.n].map(([tag, a]) => h(tag, a)),
+        );
+    },
+});
+app.mount('#app');
