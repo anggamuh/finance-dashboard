@@ -1,6 +1,16 @@
 {
+  "node_modules/read-excel-file/index.js": {
+    "file": "assets/index-B0q5yGc8.js",
+    "name": "index",
+    "src": "node_modules/read-excel-file/index.js",
+    "isDynamicEntry": true
+  },
+  "node_modules/zxing-wasm/dist/reader/zxing_reader.wasm": {
+    "file": "assets/zxing_reader-xXr49bmf.wasm",
+    "src": "node_modules/zxing-wasm/dist/reader/zxing_reader.wasm"
+  },
   "resources/css/app.css": {
-    "file": "assets/app-D5vs-oY2.css",
+    "file": "assets/app-C0VId-JC.css",
     "src": "resources/css/app.css",
     "isEntry": true,
     "name": "app",
@@ -8,10 +18,34 @@
       "app.css"
     ]
   },
+  "resources/css/workspace.css": {
+    "file": "assets/workspace-DpbO3E4Q.css",
+    "src": "resources/css/workspace.css",
+    "isEntry": true,
+    "name": "workspace",
+    "names": [
+      "workspace.css"
+    ]
+  },
   "resources/js/app.js": {
     "file": "assets/app-C3jw88u0.js",
     "name": "app",
     "src": "resources/js/app.js",
     "isEntry": true
+  },
+  "resources/js/outbound/index.js": {
+    "file": "assets/index-ChiHBP2v.js",
+    "name": "index",
+    "src": "resources/js/outbound/index.js",
+    "isEntry": true,
+    "dynamicImports": [
+      "node_modules/read-excel-file/index.js"
+    ],
+    "css": [
+      "assets/index-BwUeIL2X.css"
+    ],
+    "assets": [
+      "assets/zxing_reader-xXr49bmf.wasm"
+    ]
   }
 }
