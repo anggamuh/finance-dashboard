@@ -34,7 +34,7 @@
     "isEntry": true
   },
   "resources/js/outbound/index.js": {
-    "file": "assets/index-ChiHBP2v.js",
+    "file": "assets/index-D8NgeVQm.js",
     "name": "index",
     "src": "resources/js/outbound/index.js",
     "isEntry": true,
@@ -42,7 +42,7 @@
       "node_modules/read-excel-file/index.js"
     ],
     "css": [
-      "assets/index-BwUeIL2X.css"
+      "assets/index-Baar9vxj.css"
     ],
     "assets": [
       "assets/zxing_reader-xXr49bmf.wasm"
