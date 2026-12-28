@@ -31,7 +31,7 @@ Route::middleware([Authenticate::class])->group(function () {
     Route::prefix('outbound')->middleware('can:outbound')->name('outbound.')->group(function () {
         Route::redirect('/', '/outbound/dashboard');
         Route::get('/reports/{month}', [OutboundController::class, 'report'])->name('report');
-        Route::post('/sync', [OutboundController::class, 'sync'])->middleware('throttle:120,1')->name('sync');
+        Route::post('/sync', [OutboundController::class, 'sync'])->middleware('throttle:outbound-sync')->name('sync');
         Route::post('/import', [OutboundController::class, 'import'])->middleware('throttle:10,1')->name('import');
         Route::view('/{page}', 'outbound')
             ->whereIn('page', ['dashboard', 'scanner', 'history', 'monitoring', 'closing', 'reports', 'settings'])

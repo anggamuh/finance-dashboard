@@ -35,7 +35,8 @@
             <strong>{{disconnected ? 'Offline · Simpan di HP' : offlineState==='ready' ? 'Siap offline' : offlineState==='loading' ? 'Menyiapkan mode offline…' : 'Offline hanya selama tab terbuka'}}</strong>
             <small v-if="disconnected">Kirim otomatis saat tersambung. Cek duplikat server menyusul.</small>
             <small v-else-if="syncWait">{{syncWait}}</small>
-            <small v-else-if="pending.length">{{busy?'Mengirim ke server…':'Menunggu sinkronisasi'}}</small>
+            <small v-else-if="retrying">Server mencoba lagi otomatis. Periksa koneksi dan tab tujuan jika berlanjut.</small>
+            <small v-if="pending.length">{{localPending}} di HP · {{serverPending}} antre di server</small>
         </div>
         <button :disabled="busy" @click="sync()" aria-label="Sinkronkan antrean">{{pending.length}} antre <i-c n="RefreshCw"></i-c></button>
     </div>
@@ -133,7 +134,7 @@
                 </p>
             </div>
             <div class="livebar" v-if="active||expanded">
-                <strong>{{disconnected?'Offline':scans.size+' tersimpan'}}</strong><span>{{pending.length}} antre</span>
+                <strong>{{disconnected?'Offline':scans.size+' tersimpan'}}</strong><span>{{localPending}} HP · {{serverPending}} server</span>
                 <small v-if="active" :title="awake?'Layar tetap menyala':'Layar mengikuti pengaturan HP'"><i-c n="Sun"></i-c>{{awake?'Tetap nyala':'Ikuti HP'}}</small>
             </div>
             <div v-if="expanded&&syncWait" role="status" class="notice">{{syncWait}}</div>
@@ -254,7 +255,7 @@
                 </button>
             </div>
             <p>
-                {{pending.length}} antre di perangkat ini · Pembaruan
+                {{localPending}} di HP · {{serverPending}} antre di server · Pembaruan
                 {{updated||'—'}}
             </p>
         </article>
@@ -383,7 +384,7 @@
         <div class="line row" v-for="r in visibleHistory">
             <div>{{r.code}}<small>{{r.time}} · {{r.state}}</small></div>
             <button
-                v-if="r===history[0] && ['Tersimpan','Antre'].includes(r.state)"
+                v-if="r===history[0] && (r.state==='Tersimpan'||(r.state==='Antre'&&!r.ticket))"
                 :disabled="busy"
                 @click="undo(r)"
             >

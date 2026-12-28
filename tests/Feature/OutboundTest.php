@@ -1,7 +1,9 @@
 <?php
 
 use App\Models\User;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 
 beforeEach(function () {
     $this->withoutVite();
@@ -75,7 +77,7 @@ test('changing sources cannot overwrite scans already recorded that day', functi
 
 test('monitors read committed scans while another device waits for a write lock', function () {
     $this->actingAs($this->operator)->postJson('/outbound/sync', $this->scan)->assertOk();
-    $lock = \Illuminate\Support\Facades\Cache::lock('outbound:2026-12-26', 70);
+    $lock = Cache::lock('outbound:2026-12-26', 70);
     expect($lock->get())->toBeTrue();
     $other = User::factory()->create(['workspace_role' => 'warehouse']);
     try {
@@ -107,4 +109,77 @@ test('monitor polling reuses recent Sheets data and manual refresh bypasses the 
     $this->travel(46)->seconds();
     $this->postJson('/outbound/sync', $monitor)->assertOk();
     Http::assertSentCount(3);
+});
+
+test('two phones receive durable tickets even while the Sheets lock is taken', function () {
+    $a = $this->scan + ['tickets' => [(string) Str::uuid()]];
+    $b = $this->scan + ['tickets' => [(string) Str::uuid()]];
+    $b['items'][0]['code'] = 'SPXTEST0002';
+    $second = User::factory()->create(['workspace_role' => 'warehouse']);
+    $lock = Cache::lock('outbound:2026-12-26', 70);
+    $lock->get();
+    try {
+        $this->actingAs($this->operator)->postJson('/outbound/sync', $a)->assertOk()->assertJsonPath('result.0', 'queued');
+        $this->postJson('/outbound/sync', $a)->assertJsonPath('result.0', 'queued');
+        $this->actingAs($second)->postJson('/outbound/sync', $b)->assertJsonPath('result.0', 'queued');
+        $this->artisan('outbound:drain')->assertSuccessful();
+        $this->assertDatabaseCount('outbound_receipts', 2);
+        $this->assertDatabaseCount('outbound_days', 0);
+    } finally {
+        $lock->release();
+    }
+    $this->artisan('outbound:drain')->assertSuccessful();
+    $this->postJson('/outbound/sync', $b)->assertJsonPath('result.0', 'ok')->assertJsonCount(2, 'data.0.scan');
+    $this->actingAs($this->operator)->postJson('/outbound/sync', $a)->assertJsonPath('result.0', 'ok');
+    $bWithoutTickets = ['date' => $b['date'], 'items' => $b['items']];
+    $this->postJson('/outbound/sync', ['action' => 'undo'] + $bWithoutTickets)->assertForbidden();
+    $this->actingAs($second)->postJson('/outbound/sync', ['action' => 'undo'] + $bWithoutTickets)->assertOk();
+    $this->postJson('/outbound/sync', $b)->assertJsonCount(1, 'data.0.scan');
+    $b['items'][0]['code'] = 'SPXTEST0003';
+    $this->postJson('/outbound/sync', $b)->assertUnprocessable();
+});
+
+test('two devices using one account can upload the same code without two scans', function () {
+    $a = $this->scan + ['tickets' => [(string) Str::uuid()]];
+    $b = $this->scan + ['tickets' => [(string) Str::uuid()]];
+    $this->actingAs($this->operator)->postJson('/outbound/sync', $a)->assertOk();
+    $this->postJson('/outbound/sync', $b)->assertOk();
+    $this->artisan('outbound:drain')->assertSuccessful();
+    $this->postJson('/outbound/sync', $a)->assertJsonPath('result.0', 'ok');
+    $this->postJson('/outbound/sync', $b)->assertJsonPath('result.0', 'exists')->assertJsonCount(1, 'data.0.scan');
+});
+
+test('Sheets failure retains receipts and later confirms without another device request', function () {
+    $url = 'https://script.google.com/macros/s/mock/exec';
+    config(['outbound.key' => 'test-secret', 'outbound.url' => $url]);
+    $stores = array_fill(0, 4, ['scan' => [], 'online' => []]);
+    $stores[0]['scan'][] = 'SPXTEST0001';
+    Http::fake([$url => Http::sequence()->push(['error' => 'busy'])->push(['ok' => true, 'data' => $stores, 'result' => ['ok']])]);
+    $a = $this->scan + ['tickets' => [(string) Str::uuid()]];
+    $this->actingAs($this->operator)->postJson('/outbound/sync', $a)->assertJsonPath('result.0', 'queued');
+    Http::assertNothingSent();
+    $this->artisan('outbound:drain')->assertSuccessful();
+    $this->assertDatabaseHas('outbound_receipts', ['attempts' => 1, 'result' => null]);
+    $this->travel(10)->seconds();
+    $this->artisan('outbound:drain')->assertSuccessful();
+    $this->assertDatabaseHas('outbound_receipts', ['result' => 'ok']);
+    $this->postJson('/outbound/sync', $a)->assertJsonPath('result.0', 'ok');
+    Http::assertSentCount(2);
+    Http::assertSent(fn ($request) => ! isset($request['tickets']) && $request['items'] === $this->scan['items']);
+});
+
+test('drain finishes several batches without any phones left open', function () {
+    $this->actingAs($this->operator);
+    foreach (array_chunk(range(1, 67), 30) as $numbers) {
+        $batch = $this->scan;
+        $batch['items'] = [];
+        foreach ($numbers as $number) {
+            $batch['items'][] = ['code' => 'BATCH'.$number] + $this->scan['items'][0];
+            $batch['tickets'][] = (string) Str::uuid();
+        }
+        $this->postJson('/outbound/sync', $batch)->assertOk()->assertJsonPath('result.0', 'queued');
+    }
+    $this->artisan('outbound:drain')->assertSuccessful();
+    $this->assertDatabaseMissing('outbound_receipts', ['result' => null]);
+    $this->postJson('/outbound/sync', $batch)->assertJsonCount(67, 'data.0.scan');
 });

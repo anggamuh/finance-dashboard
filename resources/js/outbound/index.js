@@ -1,4 +1,5 @@
 import './style.css';
+import { receiptBatch, stampTickets } from './receipts.js';
 import { sendWhenFree } from './retry.js';
 import { playCue } from './cues.js';
 import { watchTorch } from './torch.js';
@@ -88,6 +89,8 @@ const today = () =>
 const clock = () =>
     new Date().toLocaleTimeString('id-ID', { timeZone: 'Asia/Jakarta' });
 let screenLock;
+let syncTimer,
+    nextSend = 0;
 let controls,
     ctx,
     session = 0;
@@ -226,7 +229,18 @@ const app = createApp({
             );
         },
         pending() {
-            return this.rows.filter((r) => r.state === 'Antre');
+            return this.rows.filter((r) =>
+                ['Antre', 'Antre server'].includes(r.state),
+            );
+        },
+        localPending() {
+            return this.pending.filter((r) => r.state === 'Antre').length;
+        },
+        serverPending() {
+            return this.pending.length - this.localPending;
+        },
+        retrying() {
+            return this.pending.some((r) => r.retrying);
         },
         current() {
             return (this.cache[this.day] || blank())[this.shop];
@@ -718,26 +732,47 @@ const app = createApp({
         save() {
             queue.write(toRaw(this.rows));
         },
+        scheduleSync(delay) {
+            clearTimeout(syncTimer);
+            syncTimer = setTimeout(() => this.sync(), delay);
+        },
         async sync(create = false) {
             if (this.busy || !this.day || navigator.onLine === false) return;
+            clearTimeout(syncTimer);
             if (queue.changed()) this.rows = queue.read();
+            if (
+                create === false &&
+                this.pending.length &&
+                Date.now() < nextSend
+            )
+                return this.scheduleSync(nextSend - Date.now());
             this.busy = true;
             this.error = '';
             const selected = this.day;
             try {
                 const dates = [
-                    ...new Set([...this.pending.map((r) => r.date), selected]),
+                    ...new Set([
+                        ...this.pending
+                            .filter((r) => r.state === 'Antre')
+                            .map((r) => r.date),
+                        ...this.pending.map((r) => r.date),
+                        selected,
+                    ]),
                 ];
                 for (const date of dates) {
                     try {
                         if (create === true && date === this.day)
                             await this.api({ action: 'create', date });
-                        const items = this.pending
-                            .filter((r) => r.date === date)
-                            .reverse()
-                            .slice(0, 30);
+                        const items = receiptBatch(this.pending, date);
+                        let tickets;
+                        if (items.length) {
+                            tickets = stampTickets(items);
+                            this.save();
+                            nextSend = Date.now() + 850;
+                        }
                         const j = await this.api({
                             action: items.length ? 'add' : 'read',
+                            tickets,
                             monitor:
                                 !items.length &&
                                 create === false &&
@@ -754,7 +789,12 @@ const app = createApp({
                             (!Array.isArray(j.result) ||
                                 j.result.length !== items.length ||
                                 !j.result.every((status) =>
-                                    ['ok', 'exists', 'other'].includes(status),
+                                    [
+                                        'ok',
+                                        'exists',
+                                        'other',
+                                        'queued',
+                                    ].includes(status),
                                 ))
                         ) {
                             throw Error(
@@ -765,10 +805,18 @@ const app = createApp({
                         items.forEach((r, i) => {
                             r.state =
                                 {
+                                    queued: 'Antre server',
                                     ok: 'Tersimpan',
                                     exists: 'Sudah ada',
                                     other: 'Cek toko lain',
                                 }[j.result[i]] || 'Antre';
+                            r.retrying =
+                                j.result[i] === 'queued' && !!j.retrying;
+                            if (
+                                j.result[i] === 'queued' &&
+                                this.msg.startsWith(r.code)
+                            )
+                                this.msg = r.code + ' · Antre server';
                             if (['exists', 'other'].includes(j.result[i])) {
                                 this.msg =
                                     'Duplikat · ' +
@@ -792,7 +840,7 @@ const app = createApp({
                             )
                                 this.msg = r.code + ' · Tersimpan';
                         });
-                        if (date === this.day && items.length) {
+                        if (date === this.day && items.length && j.data) {
                             if (
                                 this.msg.endsWith(' resi · Masuk antrean HP') &&
                                 !this.pending.some(
@@ -814,9 +862,9 @@ const app = createApp({
                                 this.speak(shop, count);
                             }
                         }
-                        this.cache[date] = j.data;
+                        if (j.data) this.cache[date] = j.data;
                         if (items.length) this.save();
-                        if (date === this.day) this.updated = clock();
+                        if (date === this.day && j.data) this.updated = clock();
                     } catch (e) {
                         if (
                             navigator.onLine === false ||
@@ -827,8 +875,11 @@ const app = createApp({
                             verifySession = true;
                             this.error =
                                 'Server belum terhubung. Antrean tetap di HP.';
-                        } else this.error = e.message;
-                        break;
+                            break;
+                        }
+                        this.error = e.message;
+                        // One bad date must not prevent other dates reaching the queue.
+                        continue;
                     }
                 }
             } finally {
@@ -837,7 +888,13 @@ const app = createApp({
             if (queue.changed()) this.rows = queue.read();
             if (selected !== this.day) return this.sync();
             if (!this.error && this.pending.length)
-                setTimeout(() => this.sync(), 300);
+                this.scheduleSync(
+                    this.localPending
+                        ? Math.max(50, nextSend - Date.now())
+                        : this.retrying
+                          ? 8000
+                          : 2400,
+                );
         },
         clearHistory() {
             const remove = new Set(this.clearable);
