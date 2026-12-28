@@ -1,14 +1,14 @@
-<header>
+<header :inert="expanded">
     <div class="bar">
         <strong><i-c n="PackageOpen"></i-c>Outbound</strong
         ><span class="city"
             >{{sheets?"Google Sheets":"Database lokal server"}}</span
         ><span class="grow"></span
-        ><a class="pill" :href="root.workspace">Ganti aplikasi ↗</a>
+        ><a class="pill" :href="root.workspace">Ganti aplikasi <i-c n="ArrowUpRight"></i-c></a>
     </div>
 </header>
 <main>
-    <div class="line">
+    <div class="line heading" :inert="expanded">
         <h1>{{titles[page]}}</h1>
         <input
             aria-label="Tanggal"
@@ -21,7 +21,7 @@
             @change="stop"
         />
     </div>
-    <div class="tabs" v-if="[0,2,4,5].includes(page)">
+    <div :inert="expanded" class="tabs" v-if="[0,2,4,5].includes(page)">
         <button
             v-for="(s,i) in names"
             :class="{chosen:i===shop}"
@@ -30,10 +30,11 @@
             {{s}}
         </button>
     </div>
-    <div class="notice" v-if="error">{{error}}</div>
+    <div class="notice" v-if="error&&!expanded">{{error}}</div>
     <section v-show="page===0" class="layout">
-        <div>
-            <div class="line modes">
+        <div ref="pane" class="capture" :class="{expanded}">
+            <div v-if="expanded" class="line topstrip"><strong>{{names[shop]}} · {{date.split('-').reverse().join('/')}}</strong><small>{{spx?'SPX':'Kurir lain'}}</small></div>
+            <div v-if="!expanded" class="line modes">
                 <button :class="{chosen:spx}" @click="stop();spx=true">
                     SPX · QR & barcode</button
                 ><button :class="{chosen:!spx}" @click="stop();spx=false">
@@ -43,11 +44,11 @@
             <div class="cam">
                 <video muted playsinline ref="video" v-show="active"></video>
                 <div class="line overlay">
-                    <small
-                        ><b :class="{green:active}"></b>{{active?'Kamera aktif':'Kamera mati'}}</small
-                    ><button @click="torch" aria-label="Senter">
-                        <i-c :n="light?'Zap':'ZapOff'"></i-c>
-                    </button>
+                    <small><b :class="{green:active}"></b>{{active?'Kamera aktif':'Kamera mati'}}</small>
+                    <div class="tools">
+                        <button v-if="active" @click="torch" aria-label="Senter" :aria-pressed="light"><i-c :n="light?'Zap':'ZapOff'"></i-c></button>
+                        <button ref="toggle" @click="expanded?collapse():expand()" :aria-label="expanded?'Keluar layar penuh':'Layar penuh'"><i-c :n="expanded?'Minimize':'Maximize'"></i-c></button>
+                    </div>
                 </div>
                 <div class="target">
                     <svg
@@ -95,7 +96,21 @@
                     {{spx?'Arahkan ke QR kanan bawah atau barcode resi':'Arahkan ke satu barcode resi'}}
                 </p>
             </div>
-            <div class="actions">
+            <div class="livebar" v-if="active||expanded">
+                <strong>{{scans.size}} tersimpan</strong><span>{{pending.length}} antre</span>
+                <small v-if="active" :title="awake?'Layar tetap menyala':'Layar mengikuti pengaturan HP'"><i-c n="Sun"></i-c>{{awake?'Tetap nyala':'Ikuti HP'}}</small>
+            </div>
+            <div v-if="expanded&&error" class="notice">{{error}}</div>
+            <div v-if="choosing" class="confirm" role="alert">
+                <strong>{{choosing.code}}</strong>
+                <p>Resi terdaftar di {{names[choosing.shop]}}. Pindah toko dan simpan?</p>
+                <div class="actions">
+                    <button @click="resolveStore(choosing.shop)" class="primary">Pindah & simpan</button>
+                    <button @click="resolveStore(null)">Batal</button>
+                </div>
+                <button class="link" @click="resolveStore(shop)">Tetap simpan di {{names[shop]}}</button>
+            </div>
+            <div class="actions" v-else>
                 <button
                     class="primary"
                     @click="active?stop():start()"
@@ -108,7 +123,7 @@
             </div>
             <form
                 @pointerdown="unlock"
-                v-if="manual"
+                v-if="manual&&!choosing"
                 @submit.prevent="add(input);input=''"
             >
                 <input
@@ -126,7 +141,7 @@
                 {{msg}}
             </div>
         </div>
-        <div class="stack">
+        <div class="stack" :inert="expanded">
             <article>
                 <div class="line">
                     <h2>Ringkasan toko</h2>
@@ -158,9 +173,21 @@
     </section>
     <section v-if="page===1" class="stack">
         <article class="overview">
+            <svg class="parcels" viewBox="0 0 340 210" aria-hidden="true">
+                <g fill="none" stroke="#64998e" stroke-dasharray="5 6" stroke-width="2"><path d="M10 54 Q85 0 125 59 T255 40 T332 66 M3 169 Q48 107 109 168 T327 155"/></g>
+                <g fill="#9aefca"><circle cx="11" cy="54" r="5"/><circle cx="327" cy="155" r="5"/></g>
+                <g transform="translate(70 2)">
+                    <path fill="#5edab1" d="M15 51 115 6 216 51 116 100Z"/>
+                    <path fill="#28a583" d="M15 51 116 100 116 201 15 152Z"/>
+                    <path fill="#14745f" d="M116 100 216 51 216 152 116 201Z"/>
+                    <path fill="#c1f8d6" d="M53 34 76 23 177 70 154 82Z"/>
+                    <path fill="#8adabb" d="M154 82 177 70 177 108 154 120Z"/>
+                    <g transform="matrix(1 .48 0 1 32 94)"><rect width="62" height="40" rx="3" fill="#f3fff6"/><path d="M8 9v22m6-22v22m9-22v22m5-22v22m12-22v22m8-22v22m5-22v22" stroke="#114739" stroke-width="3"/></g>
+                    <circle cx="210" cy="150" r="34" fill="#d9ff84" stroke="#103c32" stroke-width="6"/><path d="M196 150l10 10 20-22" stroke="#103c32" stroke-width="6" stroke-linecap="round" fill="none"/>
+                </g>
+            </svg>
             <small>SEMUA TOKO · BANDUNG</small>
-            <div class="line">
-                <h2>{{summary.reduce((n,d)=>n+d.scan,0)}} paket discan</h2>
+            <div class="hero"><h2><span>{{totals.scan}}</span> paket discan</h2>
                 <button @click="go(0)">
                     <i-c n="ScanLine"></i-c> Scan paket
                 </button>
@@ -170,10 +197,16 @@
                 {{updated||'—'}}
             </p>
         </article>
+        <div class="metrics">
+            <div><span>Resi online</span><strong>{{totals.online||'—'}}</strong></div>
+            <div><span>Cocok</span><strong>{{totals.online?totals.match:'—'}}</strong></div>
+            <div><span>Belum discan</span><strong>{{totals.online?totals.online-totals.match:'—'}}</strong></div>
+        </div>
+        <div class="line"><h2>Ringkasan toko</h2><button class="link" @click="sync" :disabled="busy"><i-c n="RefreshCw"></i-c>Segarkan</button></div>
         <div class="grid">
             <article v-for="(d,i) in summary">
                 <div class="line">
-                    <h2>{{d.name}}</h2>
+                    <h2><i-c n="Store"></i-c>{{d.name}}</h2>
                     <button class="link" @click="shop=i;go(4)">Pantau ›</button>
                 </div>
                 <div class="stats">
@@ -209,7 +242,15 @@
         </div>
     </article>
     <article v-if="page===6">
-        <h2>Laporan harian & bulanan</h2>
+        <div class="line"><h2>Volume scan · {{date.slice(0,7)}}</h2><button @click="loadChart" :disabled="chartLoading">Segarkan</button></div>
+        <p v-if="chartError">{{chartError}}</p>
+        <p v-else-if="chartLoading">Memuat data…</p>
+        <p v-else-if="!chart.length">Belum ada data bulan ini.</p>
+        <template v-else>
+            <h3>{{monthTotal}} paket · {{chart.length}} hari tercatat</h3>
+            <div class="bars"><div v-for="d of chart" :key="d.day"><strong>{{d.count}}</strong><div :style="{height:(d.count/peak*140+2)+'px'}"></div><small>{{d.day}}</small></div></div>
+            <p>Tanggal scan · Semua toko</p>
+        </template>
         <p>
             CSV berisi jumlah resi per hari dan toko selama bulan terpilih.
             Hanya tanggal yang sudah dimuat di aplikasi ini yang tersedia.
@@ -218,7 +259,11 @@
             >Unduh CSV · {{date.slice(0,7)}}</a
         >
     </article>
-    <section v-if="page===5" class="stack">
+    <section v-if="page===5" class="stack closing">
+        <div class="line printHeading">
+            <h2>Closing · {{names[shop]}} · {{date.split('-').reverse().join('/')}}</h2>
+            <button @click="printClosing" :disabled="busy||!updated||!!error"><i-c n="Printer"></i-c>Cetak / PDF</button>
+        </div>
         <article>
             <h2>Ekspor Shopee</h2>
             <p>
@@ -306,6 +351,11 @@
             /></label>
         </article>
         <article>
+            <h2>Preferensi scanner</h2>
+            <label><input type="checkbox" :checked="cfg.keepAwake!==false" @change="cfg.keepAwake=$event.target.checked" /> Jaga layar tetap menyala saat kamera aktif</label>
+            <p>Jika HP tidak mendukung, layar mengikuti pengaturan perangkat.</p>
+            <label><input type="checkbox" :checked="cfg.checkStore!==false" @change="cfg.checkStore=$event.target.checked" /> Konfirmasi jika resi cocok dengan toko lain</label>
+            <p>Berdasarkan daftar online yang sudah dimuat.</p>
             <label><input type="checkbox" v-model="cfg.sound" /> Suara</label>
             <label><input type="checkbox" v-model="cfg.vibrate" /> Getar</label>
             <div class="actions">
@@ -323,17 +373,20 @@
         </article>
     </section>
 </main>
-<nav>
+<nav :inert="expanded">
     <div>
+        <strong class="brand"><i-c n="PackageOpen"></i-c>Outbound</strong>
         <button
             v-for="i in [1,0,4,2,5,6,3]"
-            :class="{current:i===page}"
+            :class="{current:i===page}" :aria-label="titles[i]" :aria-current="i===page?'page':null"
             @click="go(i)"
         >
             <i-c
-                :n="['ScanLine','LayoutDashboard','History','Settings','RefreshCw','Sheet','Clock3'][i]"
+                :n="['ScanLine','LayoutDashboard','History','Settings','Truck','Sheet','ChartColumn'][i]"
             ></i-c
-            >{{titles[i]}}
+            >
+            <span class="wideLabel">{{titles[i]}}</span>
+            <span class="shortLabel">{{["Scan","Utama","Riwayat","Setelan","Pantau","Closing","Laporan"][i]}}</span>
         </button>
     </div>
 </nav>

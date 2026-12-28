@@ -1,4 +1,5 @@
 import './style.css';
+import { dailyCounts, suggestStore } from './warehouse.js';
 import template from './outbound.html?raw';
 const root = document.querySelector('#app').dataset;
 const pages = [
@@ -24,10 +25,17 @@ const configKey = 'outbound-config-' + root.user;
 import { createApp, h } from 'vue/dist/vue.esm-bundler.js';
 import { scan } from './scanner.js';
 import {
+    Maximize,
+    Minimize,
+    Store,
+    ChartColumn,
+    Sun,
+    Printer,
+    Truck,
+    ArrowUpRight,
     PackageOpen,
     Sheet,
     Clock3,
-    ChevronRight,
     ScanLine,
     Settings,
     LayoutDashboard,
@@ -39,10 +47,17 @@ import {
     ScanBarcode,
 } from 'lucide';
 const icons = {
+    Maximize,
+    Minimize,
+    Store,
+    ChartColumn,
+    Sun,
+    Printer,
+    Truck,
+    ArrowUpRight,
     PackageOpen,
     Sheet,
     Clock3,
-    ChevronRight,
     ScanLine,
     Settings,
     LayoutDashboard,
@@ -57,6 +72,7 @@ const today = () =>
     new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Jakarta' });
 const clock = () =>
     new Date().toLocaleTimeString('id-ID', { timeZone: 'Asia/Jakarta' });
+let screenLock;
 let controls,
     ctx,
     session = 0;
@@ -87,11 +103,33 @@ const app = createApp({
         spx: true,
         active: false,
         light: false,
+        expanded: false,
+        awake: false,
+        choosing: null,
+        chart: [],
+        chartError: '',
+        chartLoading: false,
         manual: false,
         input: '',
         query: '',
     }),
     computed: {
+        totals() {
+            return this.summary.reduce(
+                (acc, d) => ({
+                    scan: acc.scan + d.scan,
+                    online: acc.online + d.online,
+                    match: acc.match + d.match,
+                }),
+                { scan: 0, online: 0, match: 0 },
+            );
+        },
+        monthTotal() {
+            return this.chart.reduce((sum, d) => sum + d.count, 0);
+        },
+        peak() {
+            return Math.max(1, ...this.chart.map((d) => d.count));
+        },
         summary() {
             return (this.cache[this.day] || blank()).map((d, i) => {
                 const scan = new Set(d.scan),
@@ -161,6 +199,8 @@ const app = createApp({
             },
         },
         date() {
+            this.stop();
+            if (this.page === 6) this.loadChart();
             this.updated = '';
             this.msg = '';
             this.sync();
@@ -170,6 +210,13 @@ const app = createApp({
         window.addEventListener('popstate', () =>
             this.go(pages.indexOf(location.pathname.split('/').pop()), false),
         );
+        if (this.page === 6) this.loadChart();
+        document.addEventListener('fullscreenchange', () => {
+            if (!document.fullscreenElement && this.expanded) this.collapse();
+        });
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && this.expanded) this.collapse();
+        });
         window.addEventListener('pagehide', () => this.stop());
         window.addEventListener('online', () => this.sync());
         document.addEventListener('visibilitychange', () => {
@@ -186,11 +233,93 @@ const app = createApp({
         this.sync();
     },
     methods: {
+        async loadChart() {
+            const month = this.date.slice(0, 7);
+            this.chart = [];
+            this.chartError = '';
+            if (!month) {
+                this.chartLoading = false;
+                return;
+            }
+            this.chartLoading = true;
+            try {
+                const res = await fetch(root.base + '/reports/' + month, {
+                    headers: { Accept: 'text/csv' },
+                });
+                if (
+                    !res.ok ||
+                    !res.headers.get('content-type')?.includes('text/csv')
+                )
+                    throw Error();
+                const text = await res.text();
+                if (month !== this.date.slice(0, 7)) return;
+                this.chart = dailyCounts(text, month);
+            } catch {
+                if (month === this.date.slice(0, 7))
+                    this.chartError = 'Grafik tidak dapat dimuat. Coba lagi.';
+            } finally {
+                if (month === this.date.slice(0, 7)) this.chartLoading = false;
+            }
+        },
+        printClosing() {
+            window.print();
+        },
+        async stayAwake(id) {
+            if (
+                this.cfg.keepAwake === false ||
+                !navigator.wakeLock ||
+                document.hidden
+            )
+                return;
+            try {
+                const lock = await navigator.wakeLock.request('screen');
+                if (id !== session || !this.active) {
+                    await lock.release();
+                    return;
+                }
+                screenLock = lock;
+                this.awake = !lock.released;
+                lock.addEventListener('release', () => {
+                    if (screenLock === lock) {
+                        this.awake = false;
+                        screenLock = null;
+                    }
+                });
+            } catch {
+                if (id === session) this.awake = false;
+            }
+        },
+        expand() {
+            this.expanded = true;
+            document.body.classList.add('scanning');
+            const pane = this.$refs.pane;
+            try {
+                pane.requestFullscreen?.().catch(() => {});
+            } catch {}
+            this.$nextTick(() =>
+                this.$refs.toggle?.focus({ preventScroll: true }),
+            );
+        },
+        collapse() {
+            this.expanded = false;
+            document.body.classList.remove('scanning');
+            if (document.fullscreenElement === this.$refs.pane)
+                document.exitFullscreen?.().catch(() => {});
+        },
+        resolveStore(shop) {
+            const code = this.choosing.code;
+            this.choosing = null;
+            if (shop !== null) {
+                this.shop = shop;
+                this.add(code, true);
+            } else this.msg = 'Scan dibatalkan';
+        },
         go(i, push = true) {
             if (i < 0) return;
             this.stop();
             this.query = '';
             this.page = i;
+            if (i === 6) this.loadChart();
             this.msg = '';
             window.scrollTo(0, 0);
             if (push && location.pathname.split('/').pop() !== pages[i])
@@ -472,7 +601,8 @@ const app = createApp({
                 o.stop(t + 0.16);
             }
         },
-        add(raw) {
+        add(raw, confirmed = false) {
+            if (this.choosing) return;
             const code = raw.trim().toUpperCase(),
                 folder = this.cfg.folders[this.shop];
             if (
@@ -500,6 +630,21 @@ const app = createApp({
                 this.msg = 'Duplikat · ' + code;
                 this.feedback(false);
                 return;
+            }
+            // Never silently change the destination when an export is partial.
+            if (!confirmed && this.cfg.checkStore !== false) {
+                const suggestion = suggestStore(
+                    this.cache[this.day],
+                    code,
+                    this.shop,
+                );
+                if (suggestion !== null) {
+                    this.choosing = { code, shop: suggestion };
+                    this.manual = false;
+                    this.msg = '';
+                    this.feedback(false);
+                    return;
+                }
             }
             this.rows.unshift({
                 date: this.day,
@@ -556,6 +701,10 @@ const app = createApp({
                     return;
                 }
                 this.active = true;
+                this.stayAwake(id);
+                track.addEventListener?.('ended', () => {
+                    if (id === session) this.stop();
+                });
                 const cancel = scan(video, this.spx, (code) => this.add(code));
                 controls = {
                     stop() {
@@ -581,6 +730,11 @@ const app = createApp({
         },
         stop() {
             session++;
+            this.choosing = null;
+            if (this.expanded) this.collapse();
+            this.awake = false;
+            screenLock?.release().catch(() => {});
+            screenLock = null;
             controls?.stop();
             controls = null;
             this.active = this.light = false;
