@@ -585,6 +585,8 @@ const app = createApp({
             if (!this.cfg.sound) return;
             this.unlock();
             if (!ctx) return;
+            const volume = Math.max(0, Math.min(100, this.cfg.volume ?? 100)) / 100;
+            if (!volume) return;
             for (let i = 0; i < (ok ? 1 : 2); i++) {
                 const t = ctx.currentTime + i * 0.205,
                     o = ctx.createOscillator(),
@@ -592,8 +594,8 @@ const app = createApp({
                 o.type = 'triangle';
                 o.frequency.value = ok ? 1480 : 560;
                 g.gain.setValueAtTime(0, t);
-                g.gain.linearRampToValueAtTime(0.48, t + 0.008);
-                g.gain.setValueAtTime(0.45, t + 0.115);
+                g.gain.linearRampToValueAtTime(0.96 * volume, t + 0.008);
+                g.gain.setValueAtTime(0.90 * volume, t + 0.115);
                 g.gain.linearRampToValueAtTime(0, t + 0.15);
                 o.connect(g);
                 g.connect(ctx.destination);

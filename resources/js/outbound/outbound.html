@@ -357,6 +357,12 @@
             <label><input type="checkbox" :checked="cfg.checkStore!==false" @change="cfg.checkStore=$event.target.checked" /> Konfirmasi jika resi cocok dengan toko lain</label>
             <p>Berdasarkan daftar online yang sudah dimuat.</p>
             <label><input type="checkbox" v-model="cfg.sound" /> Suara</label>
+            <label v-if="cfg.sound">
+                Volume scanner · {{cfg.volume ?? 100}}%
+                <input type="range" min="0" max="100" step="5"
+                    :value="cfg.volume ?? 100"
+                    @input="cfg.volume = Number($event.target.value)" />
+            </label>
             <label><input type="checkbox" v-model="cfg.vibrate" /> Getar</label>
             <div class="actions">
                 <button :disabled="!cfg.sound" @click="feedback(true)">
