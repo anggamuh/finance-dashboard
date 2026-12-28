@@ -28,3 +28,53 @@ test('suggest only one unambiguous alternative after a store export', () => {
     assert.equal(suggestStore(stores, 'MR2', 0), 1);
     assert.equal(suggestStore(stores, 'SS1', 1), 0);
 });
+
+import {
+    batchCodes,
+    milestones,
+} from '../../resources/js/outbound/warehouse.js';
+
+test('SPX groups a QR and a barcode for one parcel, excluding order IDs', () => {
+    const codes = [
+        'spxid12345678901A',
+        ' SPXID12345678901A ',
+        '261228ABCD1234',
+        'SPXID12345678902B',
+        'JNE930044',
+        'https://example.org',
+    ];
+    assert.deepEqual(batchCodes(codes, true), [
+        'SPXID12345678901A',
+        'SPXID12345678902B',
+    ]);
+    assert.deepEqual(batchCodes(codes, false), [
+        'SPXID12345678901A',
+        'SPXID12345678902B',
+        'JNE930044',
+    ]);
+});
+
+test('only confirmed local additions announce thresholds per store', () => {
+    const stores = [
+        { scan: Array.from({ length: 51 }, (_, n) => String(n)) },
+        { scan: Array.from({ length: 50 }, (_, n) => String(n)) },
+    ];
+    const items = [{ shop: 0 }, { shop: 1 }, { shop: 0 }];
+    assert.deepEqual(milestones(stores, items, ['ok', 'exists', 'ok'], 50), [
+        { shop: 0, count: 50 },
+    ]);
+    assert.deepEqual(
+        milestones(stores, items, ['ok', 'other', 'exists'], 50),
+        [],
+    );
+    assert.deepEqual(milestones(stores, [], [], 50), []);
+    assert.deepEqual(
+        milestones(
+            stores,
+            Array(22).fill({ shop: 0 }),
+            Array(22).fill('ok'),
+            10,
+        ).map((r) => r.count),
+        [30, 40, 50],
+    );
+});

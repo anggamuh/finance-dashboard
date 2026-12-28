@@ -34,6 +34,10 @@
     <section v-show="page===0" class="layout">
         <div ref="pane" class="capture" :class="{expanded}">
             <div v-if="expanded" class="line topstrip"><strong>{{names[shop]}} · {{date.split('-').reverse().join('/')}}</strong><small>{{spx?'SPX':'Kurir lain'}}</small></div>
+            <div v-if="!expanded" class="cameraMode" role="group" aria-label="Mode kamera">
+                <button :aria-pressed="!multi" @click="changeMode(false)"><i-c n="ScanLine"></i-c>Scan biasa</button>
+                <button :aria-pressed="multi" @click="changeMode(true)"><i-c n="LayoutDashboard"></i-c>Multi-scan</button>
+            </div>
             <div v-if="!expanded" class="line modes">
                 <button :class="{chosen:spx}" @click="stop();spx=true">
                     SPX · QR & barcode</button
@@ -41,16 +45,17 @@
                     Kurir lain
                 </button>
             </div>
-            <div class="cam">
+            <div class="cam" :class="{multiple:multi}">
                 <video muted playsinline ref="video" v-show="active"></video>
                 <div class="line overlay">
-                    <small><b :class="{green:active}"></b>{{active?'Kamera aktif':'Kamera mati'}}</small>
+                    <small><b :class="{green:active}"></b>{{multi?'Multi-scan':active?'Kamera aktif':'Kamera mati'}}</small>
                     <div class="tools">
                         <button v-if="active" @click="torch" aria-label="Senter" :aria-pressed="light"><i-c :n="light?'Zap':'ZapOff'"></i-c></button>
                         <button ref="toggle" @click="expanded?collapse():expand()" :aria-label="expanded?'Keluar layar penuh':'Layar penuh'"><i-c :n="expanded?'Minimize':'Maximize'"></i-c></button>
                     </div>
                 </div>
-                <div class="target">
+                <div class="groupGuide" :class="{aiming:active}" v-if="multi" aria-hidden="true"><i-c v-for="i in 4" n="ScanBarcode"></i-c></div>
+                <div v-else class="target">
                     <svg
                         v-if="!active"
                         viewBox="0 0 240 150"
@@ -92,7 +97,8 @@
                         </g>
                     </svg>
                 </div>
-                <p>
+                <p v-if="multi">Arahkan ke beberapa resi satu toko, lalu tekan Baca resi</p>
+                <p v-else>
                     {{spx?'Arahkan ke QR kanan bawah atau barcode resi':'Arahkan ke satu barcode resi'}}
                 </p>
             </div>
@@ -101,7 +107,26 @@
                 <small v-if="active" :title="awake?'Layar tetap menyala':'Layar mengikuti pengaturan HP'"><i-c n="Sun"></i-c>{{awake?'Tetap nyala':'Ikuti HP'}}</small>
             </div>
             <div v-if="expanded&&error" class="notice">{{error}}</div>
-            <div v-if="choosing" class="confirm" role="alert">
+            <div v-if="multi && active" class="multiPanel" ref="review">
+                <template v-if="batch.length">
+                    <strong>{{names[shop]}} · {{batch.length}} resi unik terbaca</strong>
+                    <div class="batchList">
+                        <label v-for="row in candidates" :key="row.code">
+                            <input type="checkbox" :disabled="!!row.reason" :value="row.code" v-model="selectedCodes" />
+                            <span>{{row.code}}</span><small v-if="row.reason">{{row.reason}}</small>
+                        </label>
+                    </div>
+                    <div class="actions">
+                        <button @click="clearBatch">Ulangi</button>
+                        <button class="primary" :disabled="!approved.length" @click="saveBatch">Simpan {{approved.length}} resi</button>
+                    </div>
+                </template>
+                <div v-else class="actions">
+                    <button class="primary" @click="readBatch" :disabled="reading"><i-c n="ScanLine"></i-c>{{reading?'Membaca…':'Baca resi'}}</button>
+                    <button @click="stop">Hentikan</button>
+                </div>
+            </div>
+            <div v-else-if="choosing" class="confirm" role="alert">
                 <strong>{{choosing.code}}</strong>
                 <p>Resi terdaftar di {{names[choosing.shop]}}. Pindah toko dan simpan?</p>
                 <div class="actions">
@@ -116,11 +141,12 @@
                     @click="active?stop():start()"
                     :disabled="starting"
                 >
-                    <i-c n="ScanLine"></i-c>{{active?'Hentikan kamera':starting?'Mengaktifkan…':'Mulai scan'}}</button
-                ><button @click="manual=!manual">
+                    <i-c n="ScanLine"></i-c>{{active?'Hentikan kamera':starting?'Mengaktifkan…':multi?'Mulai multi-scan':'Mulai scan'}}</button
+                ><button v-if="!multi" @click="manual=!manual">
                     <i-c n="Keyboard"></i-c>Manual
                 </button>
             </div>
+            <div v-if="voiceStatus" class="spoken" role="status">{{voiceStatus}}</div>
             <form
                 @pointerdown="unlock"
                 v-if="manual&&!choosing"
@@ -363,6 +389,21 @@
                     :value="cfg.volume ?? 100"
                     @input="cfg.volume = Number($event.target.value)" />
             </label>
+            <div class="voiceConfig">
+                <label><input type="checkbox" :checked="cfg.voice!==false" @change="cfg.voice=$event.target.checked" /> Sebut jumlah paket tersimpan</label>
+                <p v-if="!canSpeak">Browser belum mendukung notifikasi suara.</p>
+                <p v-else-if="!cfg.sound||cfg.volume===0">Aktifkan Suara dan naikkan volume untuk mendengar notifikasi.</p>
+                <template v-else-if="cfg.voice!==false">
+                    <p>Dihitung per toko dan tanggal setelah server mengonfirmasi scan.</p>
+                    <div class="actions">
+                        <select aria-label="Interval suara" :value="cfg.voiceStep??50" @change="cfg.voiceStep=Number($event.target.value)">
+                            <option v-for="step in [10,25,50,100]" :value="step">Tiap {{step}} paket</option>
+                        </select>
+                        <button @click="speak(shop,cfg.voiceStep??50,true)">Tes suara</button>
+                    </div>
+                    <p role="status" v-if="voiceStatus">{{voiceStatus}}</p>
+                </template>
+            </div>
             <label><input type="checkbox" v-model="cfg.vibrate" /> Getar</label>
             <div class="actions">
                 <button :disabled="!cfg.sound" @click="feedback(true)">
