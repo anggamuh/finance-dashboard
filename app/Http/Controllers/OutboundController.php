@@ -21,6 +21,7 @@ class OutboundController extends Controller
         $payload = $request->validate([
             'date' => ['required', 'date_format:dmY'],
             'action' => ['required', 'in:read,create,add,undo'],
+            'monitor' => ['sometimes', 'boolean'],
             'items' => ['required_if:action,add,undo', 'array', 'max:30'],
             'items.*' => ['array:shop,folder,code'],
             'items.*.shop' => ['required', 'integer', 'between:0,3'],
@@ -49,9 +50,25 @@ class OutboundController extends Controller
     private function process(array $payload, int $user)
     {
         $date = CarbonImmutable::createFromFormat('dmY', $payload['date'])->toDateString();
+        $monitor = $payload['action'] === 'read' && ! empty($payload['monitor']);
+        unset($payload['monitor']);
+        $remote = config('outbound.url') || config('outbound.key');
+        $fresh = 'outbound:refreshed:'.$date;
+        // Dashboard polling can read a committed snapshot while a phone writes.
+        // Manual refresh still asks Sheets directly.
+        if ($monitor && (! $remote || Cache::has($fresh))) {
+            if ($cached = $this->snapshot($date, $remote)) {
+                return $cached;
+            }
+        }
         $lock = Cache::lock('outbound:'.$date, 70);
         if (! $lock->get()) {
-            return response()->json(['error' => 'Sedang sinkronisasi. Coba lagi sebentar.'], 409);
+            if ($monitor && ($cached = $this->snapshot($date, $remote))) {
+                return $cached;
+            }
+
+            return response()->json(['code' => 'sync_busy', 'error' => 'Sedang sinkronisasi. Coba lagi sebentar.'], 409)
+                ->header('Retry-After', '1');
         }
         try {
             $record = DB::table('outbound_days')->where('day', $date)->first();
@@ -61,7 +78,6 @@ class OutboundController extends Controller
             $action = $payload['action'];
             $items = $payload['items'] ?? [];
             $result = [];
-            $remote = config('outbound.url') || config('outbound.key');
 
             // Never replace local scans with a Sheets snapshot (or vice versa) after a configuration change.
             if ($record && (bool) $record->uses_sheets !== $remote && collect($data)->contains(fn ($store) => ! empty($store['scan']))) {
@@ -119,16 +135,40 @@ class OutboundController extends Controller
             if (! $record || $action !== 'read' || $data !== json_decode($record->stores, true) || $owners !== json_decode($record->operators, true)) {
                 DB::table('outbound_days')->updateOrInsert(['day' => $date], $snapshot + ['updated_at' => now()]);
             }
-            foreach ($data as $i => &$store) {
-                $store['imported'] = isset($imports[$i]);
-                $store['online'] = $imports[$i] ?? $store['online'];
-                $store['times'] = array_map(fn ($code) => $owners[$code]['time'] ?? null, $store['scan']);
+            if ($remote && $action !== 'import') {
+                Cache::put($fresh, true, 45);
             }
 
-            return response()->json(['ok' => true, 'data' => $data, 'result' => $result]);
+            return $this->syncResponse($data, $owners, $imports, $result);
         } finally {
             $lock->release();
         }
+    }
+
+    private function snapshot(string $date, bool $remote)
+    {
+        $record = DB::table('outbound_days')->where('day', $date)->first();
+        if (! $record || (bool) $record->uses_sheets !== $remote) {
+            return null;
+        }
+
+        return $this->syncResponse(
+            json_decode($record->stores, true),
+            json_decode($record->operators ?? '{}', true),
+            json_decode($record->imports ?? '{}', true),
+            [],
+        );
+    }
+
+    private function syncResponse(array $data, array $owners, array $imports, array $result)
+    {
+        foreach ($data as $i => &$store) {
+            $store['imported'] = isset($imports[$i]);
+            $store['online'] = $imports[$i] ?? $store['online'];
+            $store['times'] = array_map(fn ($code) => $owners[$code]['time'] ?? null, $store['scan']);
+        }
+
+        return response()->json(['ok' => true, 'data' => $data, 'result' => $result]);
     }
 
     private function sheets(array $payload): array

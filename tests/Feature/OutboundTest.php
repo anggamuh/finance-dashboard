@@ -72,3 +72,39 @@ test('changing sources cannot overwrite scans already recorded that day', functi
     $this->postJson('/outbound/sync', ['date' => '26122026', 'action' => 'read'])->assertUnprocessable();
     Http::assertNothingSent();
 });
+
+test('monitors read committed scans while another device waits for a write lock', function () {
+    $this->actingAs($this->operator)->postJson('/outbound/sync', $this->scan)->assertOk();
+    $lock = \Illuminate\Support\Facades\Cache::lock('outbound:2026-12-26', 70);
+    expect($lock->get())->toBeTrue();
+    $other = User::factory()->create(['workspace_role' => 'warehouse']);
+    try {
+        $this->actingAs($other)->postJson('/outbound/sync', $this->scan)
+            ->assertStatus(409)->assertHeader('Retry-After', '1')->assertJsonPath('code', 'sync_busy');
+        $this->postJson('/outbound/sync', ['date' => '26122026', 'action' => 'read', 'monitor' => true])
+            ->assertOk()->assertJsonPath('data.0.scan.0', 'SPXTEST0001')->assertJsonCount(1, 'data.0.times');
+    } finally {
+        $lock->release();
+    }
+    $this->postJson('/outbound/sync', $this->scan)->assertJsonPath('result.0', 'exists')->assertJsonCount(1, 'data.0.scan');
+    $next = $this->scan;
+    $next['items'][0]['code'] = 'SPXTEST0002';
+    $this->postJson('/outbound/sync', $next)->assertJsonPath('result.0', 'ok')->assertJsonCount(2, 'data.0.scan');
+});
+
+test('monitor polling reuses recent Sheets data and manual refresh bypasses the snapshot', function () {
+    $url = 'https://script.google.com/macros/s/mock/exec';
+    config(['outbound.key' => 'test-secret', 'outbound.url' => $url]);
+    Http::fake([$url => Http::response(['ok' => true, 'data' => array_fill(0, 4, ['scan' => [], 'online' => ['TEST01']]), 'result' => []])]);
+    $read = ['date' => '26122026', 'action' => 'read'];
+    $monitor = $read + ['monitor' => true];
+    $this->actingAs($this->operator)->postJson('/outbound/sync', $monitor)->assertOk();
+    $this->postJson('/outbound/sync', $monitor)->assertJsonPath('data.0.online.0', 'TEST01');
+    Http::assertSentCount(1);
+    Http::assertSent(fn ($request) => ! isset($request['monitor']));
+    $this->postJson('/outbound/sync', $read)->assertOk();
+    Http::assertSentCount(2);
+    $this->travel(46)->seconds();
+    $this->postJson('/outbound/sync', $monitor)->assertOk();
+    Http::assertSentCount(3);
+});

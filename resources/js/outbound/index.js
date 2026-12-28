@@ -1,4 +1,5 @@
 import './style.css';
+import { sendWhenFree } from './retry.js';
 import { playCue } from './cues.js';
 import { watchTorch } from './torch.js';
 import {
@@ -121,6 +122,7 @@ const app = createApp({
         error: '',
         msg: '',
         busy: false,
+        syncWait: '',
         starting: false,
         spx: true,
         multi: false,
@@ -571,24 +573,38 @@ const app = createApp({
             this.sync();
         },
         async api(body, path = 'sync') {
-            if (navigator.onLine === false)
-                throw Error('Offline. Antrean tetap di HP.');
-            if (verifySession) {
-                await refreshSession(root);
-                verifySession = false;
-            }
-            const response = await fetch(root.base + '/' + path, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    Accept: 'application/json',
-                    'X-CSRF-TOKEN': document.querySelector(
-                        'meta[name=csrf-token]',
-                    ).content,
+            const response = await sendWhenFree(
+                async () => {
+                    if (navigator.onLine === false)
+                        throw Error('Offline. Antrean tetap di HP.');
+                    if (verifySession) {
+                        await refreshSession(root);
+                        verifySession = false;
+                    }
+                    if (
+                        ['add', 'undo'].includes(body.action) &&
+                        queue.changed()
+                    )
+                        throw Error(
+                            'Antrean berubah di tab lain. Memuat ulang antrean.',
+                        );
+                    return fetch(root.base + '/' + path, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            Accept: 'application/json',
+                            'X-CSRF-TOKEN': document.querySelector(
+                                'meta[name=csrf-token]',
+                            ).content,
+                        },
+                        body: JSON.stringify(body),
+                        signal: AbortSignal.timeout(45000),
+                    });
                 },
-                body: JSON.stringify(body),
-                signal: AbortSignal.timeout(45000),
-            });
+                (message) => {
+                    this.syncWait = message;
+                },
+            );
             if ([401, 419].includes(response.status)) {
                 verifySession = true;
                 throw Error(
@@ -710,7 +726,7 @@ const app = createApp({
             const selected = this.day;
             try {
                 const dates = [
-                    ...new Set([this.day, ...this.pending.map((r) => r.date)]),
+                    ...new Set([...this.pending.map((r) => r.date), selected]),
                 ];
                 for (const date of dates) {
                     try {
@@ -722,6 +738,10 @@ const app = createApp({
                             .slice(0, 30);
                         const j = await this.api({
                             action: items.length ? 'add' : 'read',
+                            monitor:
+                                !items.length &&
+                                create === false &&
+                                [0, 1, 4].includes(this.page),
                             date,
                             items: items.map(({ code, shop, folder }) => ({
                                 code,
@@ -729,6 +749,18 @@ const app = createApp({
                                 folder,
                             })),
                         });
+                        if (
+                            items.length &&
+                            (!Array.isArray(j.result) ||
+                                j.result.length !== items.length ||
+                                !j.result.every((status) =>
+                                    ['ok', 'exists', 'other'].includes(status),
+                                ))
+                        ) {
+                            throw Error(
+                                'Konfirmasi server belum lengkap. Antrean tetap di HP.',
+                            );
+                        }
                         this.disconnected = false;
                         items.forEach((r, i) => {
                             r.state =

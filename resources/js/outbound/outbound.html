@@ -34,6 +34,7 @@
         <div>
             <strong>{{disconnected ? 'Offline · Simpan di HP' : offlineState==='ready' ? 'Siap offline' : offlineState==='loading' ? 'Menyiapkan mode offline…' : 'Offline hanya selama tab terbuka'}}</strong>
             <small v-if="disconnected">Kirim otomatis saat tersambung. Cek duplikat server menyusul.</small>
+            <small v-else-if="syncWait">{{syncWait}}</small>
             <small v-else-if="pending.length">{{busy?'Mengirim ke server…':'Menunggu sinkronisasi'}}</small>
         </div>
         <button :disabled="busy" @click="sync()" aria-label="Sinkronkan antrean">{{pending.length}} antre <i-c n="RefreshCw"></i-c></button>
@@ -52,6 +53,7 @@
             <p v-if="guide && !installed">Di Chrome Android, buka menu ⋮ lalu pilih Tambahkan ke layar utama → Instal. Di Safari iPhone, pilih Bagikan → Tambahkan ke Layar Utama. Buka ikon saat online dulu dan cek setelan offline di aplikasi.</p>
         </template>
     </details>
+    <div class="notice" role="status" v-if="syncWait && page!==0 && !expanded">{{syncWait}}</div>
     <div class="notice" v-if="error&&!expanded">{{error}}</div>
     <section v-show="page===0" class="layout">
         <div ref="pane" class="capture" :class="{expanded}">
@@ -134,6 +136,7 @@
                 <strong>{{disconnected?'Offline':scans.size+' tersimpan'}}</strong><span>{{pending.length}} antre</span>
                 <small v-if="active" :title="awake?'Layar tetap menyala':'Layar mengikuti pengaturan HP'"><i-c n="Sun"></i-c>{{awake?'Tetap nyala':'Ikuti HP'}}</small>
             </div>
+            <div v-if="expanded&&syncWait" role="status" class="notice">{{syncWait}}</div>
             <div v-if="expanded&&error" class="notice">{{error}}</div>
             <div v-if="multi && active" class="multiPanel" ref="review">
                 <template v-if="reviewing">
