@@ -9,7 +9,7 @@
 <body>
 <header>
     <strong><x-heroicon-o-squares-2x2 /> Workspace</strong>
-    <form method="post" action="{{ route('logout') }}">@csrf<button>Keluar</button></form>
+    <form method="post" onsubmit="localStorage.removeItem('outbound-device')" action="{{ route('logout') }}">@csrf<button>Keluar</button></form>
 </header>
 <main>
     <p>{{ auth()->user()->name }}</p>
