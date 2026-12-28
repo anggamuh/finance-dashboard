@@ -1,4 +1,8 @@
 import './style.css';
+import { receiptBatch, stampTickets } from './receipts.js';
+import { sendWhenFree } from './retry.js';
+import { playCue } from './cues.js';
+import { watchTorch } from './torch.js';
 import {
     dailyCounts,
     suggestStore,
@@ -85,6 +89,8 @@ const today = () =>
 const clock = () =>
     new Date().toLocaleTimeString('id-ID', { timeZone: 'Asia/Jakarta' });
 let screenLock;
+let syncTimer,
+    nextSend = 0;
 let controls,
     ctx,
     session = 0;
@@ -119,6 +125,7 @@ const app = createApp({
         error: '',
         msg: '',
         busy: false,
+        syncWait: '',
         starting: false,
         spx: true,
         multi: false,
@@ -132,6 +139,8 @@ const app = createApp({
         canSpeak: !!(window.speechSynthesis && window.SpeechSynthesisUtterance),
         active: false,
         light: false,
+        autoLight: false,
+        changingLight: false,
         expanded: false,
         awake: false,
         choosing: null,
@@ -220,7 +229,18 @@ const app = createApp({
             );
         },
         pending() {
-            return this.rows.filter((r) => r.state === 'Antre');
+            return this.rows.filter((r) =>
+                ['Antre', 'Antre server'].includes(r.state),
+            );
+        },
+        localPending() {
+            return this.pending.filter((r) => r.state === 'Antre').length;
+        },
+        serverPending() {
+            return this.pending.length - this.localPending;
+        },
+        retrying() {
+            return this.pending.some((r) => r.retrying);
         },
         current() {
             return (this.cache[this.day] || blank())[this.shop];
@@ -403,7 +423,13 @@ const app = createApp({
             );
             this.selectedCodes.push(...available.map((r) => r.code));
             this.lastSeen = fresh.at(-1);
-            if (this.cfg.vibrate) navigator.vibrate?.(25);
+            if (
+                this.candidates.some(
+                    (r) => fresh.includes(r.code) && r.reason === 'Duplikat',
+                )
+            )
+                this.feedback(false, true);
+            else if (this.cfg.vibrate) navigator.vibrate?.(25);
             if (this.batch.length >= 30) this.reviewBatch();
         },
         reviewBatch() {
@@ -561,24 +587,38 @@ const app = createApp({
             this.sync();
         },
         async api(body, path = 'sync') {
-            if (navigator.onLine === false)
-                throw Error('Offline. Antrean tetap di HP.');
-            if (verifySession) {
-                await refreshSession(root);
-                verifySession = false;
-            }
-            const response = await fetch(root.base + '/' + path, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    Accept: 'application/json',
-                    'X-CSRF-TOKEN': document.querySelector(
-                        'meta[name=csrf-token]',
-                    ).content,
+            const response = await sendWhenFree(
+                async () => {
+                    if (navigator.onLine === false)
+                        throw Error('Offline. Antrean tetap di HP.');
+                    if (verifySession) {
+                        await refreshSession(root);
+                        verifySession = false;
+                    }
+                    if (
+                        ['add', 'undo'].includes(body.action) &&
+                        queue.changed()
+                    )
+                        throw Error(
+                            'Antrean berubah di tab lain. Memuat ulang antrean.',
+                        );
+                    return fetch(root.base + '/' + path, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            Accept: 'application/json',
+                            'X-CSRF-TOKEN': document.querySelector(
+                                'meta[name=csrf-token]',
+                            ).content,
+                        },
+                        body: JSON.stringify(body),
+                        signal: AbortSignal.timeout(45000),
+                    });
                 },
-                body: JSON.stringify(body),
-                signal: AbortSignal.timeout(45000),
-            });
+                (message) => {
+                    this.syncWait = message;
+                },
+            );
             if ([401, 419].includes(response.status)) {
                 verifySession = true;
                 throw Error(
@@ -692,26 +732,51 @@ const app = createApp({
         save() {
             queue.write(toRaw(this.rows));
         },
+        scheduleSync(delay) {
+            clearTimeout(syncTimer);
+            syncTimer = setTimeout(() => this.sync(), delay);
+        },
         async sync(create = false) {
             if (this.busy || !this.day || navigator.onLine === false) return;
+            clearTimeout(syncTimer);
             if (queue.changed()) this.rows = queue.read();
+            if (
+                create === false &&
+                this.pending.length &&
+                Date.now() < nextSend
+            )
+                return this.scheduleSync(nextSend - Date.now());
             this.busy = true;
             this.error = '';
             const selected = this.day;
             try {
                 const dates = [
-                    ...new Set([this.day, ...this.pending.map((r) => r.date)]),
+                    ...new Set([
+                        ...this.pending
+                            .filter((r) => r.state === 'Antre')
+                            .map((r) => r.date),
+                        ...this.pending.map((r) => r.date),
+                        selected,
+                    ]),
                 ];
                 for (const date of dates) {
                     try {
                         if (create === true && date === this.day)
                             await this.api({ action: 'create', date });
-                        const items = this.pending
-                            .filter((r) => r.date === date)
-                            .reverse()
-                            .slice(0, 30);
+                        const items = receiptBatch(this.pending, date);
+                        let tickets;
+                        if (items.length) {
+                            tickets = stampTickets(items);
+                            this.save();
+                            nextSend = Date.now() + 850;
+                        }
                         const j = await this.api({
                             action: items.length ? 'add' : 'read',
+                            tickets,
+                            monitor:
+                                !items.length &&
+                                create === false &&
+                                [0, 1, 4].includes(this.page),
                             date,
                             items: items.map(({ code, shop, folder }) => ({
                                 code,
@@ -719,14 +784,39 @@ const app = createApp({
                                 folder,
                             })),
                         });
+                        if (
+                            items.length &&
+                            (!Array.isArray(j.result) ||
+                                j.result.length !== items.length ||
+                                !j.result.every((status) =>
+                                    [
+                                        'ok',
+                                        'exists',
+                                        'other',
+                                        'queued',
+                                    ].includes(status),
+                                ))
+                        ) {
+                            throw Error(
+                                'Konfirmasi server belum lengkap. Antrean tetap di HP.',
+                            );
+                        }
                         this.disconnected = false;
                         items.forEach((r, i) => {
                             r.state =
                                 {
+                                    queued: 'Antre server',
                                     ok: 'Tersimpan',
                                     exists: 'Sudah ada',
                                     other: 'Cek toko lain',
                                 }[j.result[i]] || 'Antre';
+                            r.retrying =
+                                j.result[i] === 'queued' && !!j.retrying;
+                            if (
+                                j.result[i] === 'queued' &&
+                                this.msg.startsWith(r.code)
+                            )
+                                this.msg = r.code + ' · Antre server';
                             if (['exists', 'other'].includes(j.result[i])) {
                                 this.msg =
                                     'Duplikat · ' +
@@ -734,14 +824,23 @@ const app = createApp({
                                     (j.result[i] === 'other'
                                         ? ' di toko lain'
                                         : '');
-                                this.feedback(false);
+                                if (
+                                    !j.result
+                                        .slice(0, i)
+                                        .some((result) =>
+                                            ['exists', 'other'].includes(
+                                                result,
+                                            ),
+                                        )
+                                )
+                                    this.feedback(false, true);
                             } else if (
                                 j.result[i] === 'ok' &&
                                 this.msg.startsWith(r.code)
                             )
                                 this.msg = r.code + ' · Tersimpan';
                         });
-                        if (date === this.day && items.length) {
+                        if (date === this.day && items.length && j.data) {
                             if (
                                 this.msg.endsWith(' resi · Masuk antrean HP') &&
                                 !this.pending.some(
@@ -763,9 +862,9 @@ const app = createApp({
                                 this.speak(shop, count);
                             }
                         }
-                        this.cache[date] = j.data;
+                        if (j.data) this.cache[date] = j.data;
                         if (items.length) this.save();
-                        if (date === this.day) this.updated = clock();
+                        if (date === this.day && j.data) this.updated = clock();
                     } catch (e) {
                         if (
                             navigator.onLine === false ||
@@ -776,8 +875,11 @@ const app = createApp({
                             verifySession = true;
                             this.error =
                                 'Server belum terhubung. Antrean tetap di HP.';
-                        } else this.error = e.message;
-                        break;
+                            break;
+                        }
+                        this.error = e.message;
+                        // One bad date must not prevent other dates reaching the queue.
+                        continue;
                     }
                 }
             } finally {
@@ -786,7 +888,13 @@ const app = createApp({
             if (queue.changed()) this.rows = queue.read();
             if (selected !== this.day) return this.sync();
             if (!this.error && this.pending.length)
-                setTimeout(() => this.sync(), 300);
+                this.scheduleSync(
+                    this.localPending
+                        ? Math.max(50, nextSend - Date.now())
+                        : this.retrying
+                          ? 8000
+                          : 2400,
+                );
         },
         clearHistory() {
             const remove = new Set(this.clearable);
@@ -856,7 +964,7 @@ const app = createApp({
                 source.start();
             } catch {}
         },
-        feedback(ok) {
+        feedback(ok, duplicate = false) {
             if (this.cfg.vibrate) navigator.vibrate?.(ok ? 20 : [95, 75, 95]);
             if (!this.cfg.sound) return;
             this.unlock();
@@ -864,6 +972,12 @@ const app = createApp({
             const volume =
                 Math.max(0, Math.min(100, this.cfg.volume ?? 100)) / 100;
             if (!volume) return;
+            if (
+                (ok || duplicate) &&
+                this.cfg.meme !== false &&
+                playCue(ctx, ok, volume)
+            )
+                return;
             for (let i = 0; i < (ok ? 1 : 2); i++) {
                 const t = ctx.currentTime + i * 0.205,
                     o = ctx.createOscillator(),
@@ -912,7 +1026,7 @@ const app = createApp({
                 this.cache[this.day]?.some((s) => s.scan.includes(code))
             ) {
                 this.msg = 'Duplikat · ' + code;
-                this.feedback(false);
+                this.feedback(false, true);
                 return;
             }
             // Never silently change the destination when an export is partial.
@@ -1018,8 +1132,22 @@ const app = createApp({
                           },
                       )
                     : scan(video, this.spx, (code) => this.add(code));
+                this.autoLight = !!cap.torch && this.cfg.autoFlash !== false;
+                const stopMeter = this.autoLight
+                    ? watchTorch(
+                          video,
+                          () => this.light,
+                          (value) => this.torch(value),
+                          () =>
+                              !this.autoLight ||
+                              this.reviewing ||
+                              id !== session,
+                      )
+                    : null;
                 controls = {
+                    stopMeter,
                     stop() {
+                        stopMeter?.();
                         cancel();
                         stream.getTracks().forEach((t) => t.stop());
                         video.srcObject = null;
@@ -1052,15 +1180,33 @@ const app = createApp({
             screenLock = null;
             controls?.stop();
             controls = null;
-            this.active = this.light = false;
+            this.active =
+                this.light =
+                this.autoLight =
+                this.changingLight =
+                    false;
         },
-        async torch() {
+        async torch(value) {
+            if (this.changingLight) return;
+            const id = session;
+            const automatic = typeof value === 'boolean';
+            const next = automatic ? value : !this.light;
+            if (!automatic) {
+                this.autoLight = false;
+                controls?.stopMeter?.();
+            }
+            this.changingLight = true;
             try {
                 if (!controls?.switchTorch) throw Error();
-                await controls.switchTorch(!this.light);
-                this.light = !this.light;
+                await controls.switchTorch(next);
+                if (id === session) this.light = next;
             } catch {
-                this.msg = 'Nyalakan kamera dulu. Senter perlu dukungan HP.';
+                if (id !== session) return;
+                this.autoLight = false;
+                controls?.stopMeter?.();
+                this.msg = 'Senter tidak tersedia. Periksa dukungan kamera HP.';
+            } finally {
+                if (id === session) this.changingLight = false;
             }
         },
     },

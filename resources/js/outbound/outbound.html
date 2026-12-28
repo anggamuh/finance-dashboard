@@ -34,7 +34,9 @@
         <div>
             <strong>{{disconnected ? 'Offline · Simpan di HP' : offlineState==='ready' ? 'Siap offline' : offlineState==='loading' ? 'Menyiapkan mode offline…' : 'Offline hanya selama tab terbuka'}}</strong>
             <small v-if="disconnected">Kirim otomatis saat tersambung. Cek duplikat server menyusul.</small>
-            <small v-else-if="pending.length">{{busy?'Mengirim ke server…':'Menunggu sinkronisasi'}}</small>
+            <small v-else-if="syncWait">{{syncWait}}</small>
+            <small v-else-if="retrying">Server mencoba lagi otomatis. Periksa koneksi dan tab tujuan jika berlanjut.</small>
+            <small v-if="pending.length">{{localPending}} di HP · {{serverPending}} antre di server</small>
         </div>
         <button :disabled="busy" @click="sync()" aria-label="Sinkronkan antrean">{{pending.length}} antre <i-c n="RefreshCw"></i-c></button>
     </div>
@@ -52,6 +54,7 @@
             <p v-if="guide && !installed">Di Chrome Android, buka menu ⋮ lalu pilih Tambahkan ke layar utama → Instal. Di Safari iPhone, pilih Bagikan → Tambahkan ke Layar Utama. Buka ikon saat online dulu dan cek setelan offline di aplikasi.</p>
         </template>
     </details>
+    <div class="notice" role="status" v-if="syncWait && page!==0 && !expanded">{{syncWait}}</div>
     <div class="notice" v-if="error&&!expanded">{{error}}</div>
     <section v-show="page===0" class="layout">
         <div ref="pane" class="capture" :class="{expanded}">
@@ -77,7 +80,7 @@
                 <div class="line overlay">
                     <small><b :class="{green:active}"></b>{{multi&&active?names[shop]+' · '+(reviewing?'Jeda':'Mode sapu'):multi?'Multi-scan':active?'Kamera aktif':'Kamera mati'}}</small>
                     <div class="tools">
-                        <button v-if="active" @click="torch" aria-label="Senter" :aria-pressed="light"><i-c :n="light?'Zap':'ZapOff'"></i-c></button>
+                        <button v-if="active" @click="torch()" :disabled="changingLight" aria-label="Senter" :aria-pressed="light"><i-c :n="light?'Zap':'ZapOff'"></i-c><span v-if="autoLight" style="font-size:11px">Auto</span></button>
                         <button ref="toggle" @click="expanded?collapse():expand()" :aria-label="expanded?'Keluar layar penuh':'Layar penuh'"><i-c :n="expanded?'Minimize':'Maximize'"></i-c></button>
                     </div>
                 </div>
@@ -131,9 +134,10 @@
                 </p>
             </div>
             <div class="livebar" v-if="active||expanded">
-                <strong>{{disconnected?'Offline':scans.size+' tersimpan'}}</strong><span>{{pending.length}} antre</span>
+                <strong>{{disconnected?'Offline':scans.size+' tersimpan'}}</strong><span>{{localPending}} HP · {{serverPending}} server</span>
                 <small v-if="active" :title="awake?'Layar tetap menyala':'Layar mengikuti pengaturan HP'"><i-c n="Sun"></i-c>{{awake?'Tetap nyala':'Ikuti HP'}}</small>
             </div>
+            <div v-if="expanded&&syncWait" role="status" class="notice">{{syncWait}}</div>
             <div v-if="expanded&&error" class="notice">{{error}}</div>
             <div v-if="multi && active" class="multiPanel" ref="review">
                 <template v-if="reviewing">
@@ -251,7 +255,7 @@
                 </button>
             </div>
             <p>
-                {{pending.length}} antre di perangkat ini · Pembaruan
+                {{localPending}} di HP · {{serverPending}} antre di server · Pembaruan
                 {{updated||'—'}}
             </p>
         </article>
@@ -380,7 +384,7 @@
         <div class="line row" v-for="r in visibleHistory">
             <div>{{r.code}}<small>{{r.time}} · {{r.state}}</small></div>
             <button
-                v-if="r===history[0] && ['Tersimpan','Antre'].includes(r.state)"
+                v-if="r===history[0] && (r.state==='Tersimpan'||(r.state==='Antre'&&!r.ticket))"
                 :disabled="busy"
                 @click="undo(r)"
             >
@@ -410,11 +414,14 @@
         </article>
         <article>
             <h2>Preferensi scanner</h2>
+            <label><input type="checkbox" :checked="cfg.autoFlash!==false" @change="cfg.autoFlash=$event.target.checked"> Senter otomatis</label>
+            <p>Jika kamera mendukung, senter menyala saat gelap. Ketuk ikon petir untuk kontrol manual sampai kamera dihentikan.</p>
             <label><input type="checkbox" :checked="cfg.keepAwake!==false" @change="cfg.keepAwake=$event.target.checked" /> Jaga layar tetap menyala saat kamera aktif</label>
             <p>Jika HP tidak mendukung, layar mengikuti pengaturan perangkat.</p>
             <label><input type="checkbox" :checked="cfg.checkStore!==false" @change="cfg.checkStore=$event.target.checked" /> Konfirmasi jika resi cocok dengan toko lain</label>
             <p>Berdasarkan daftar online yang sudah dimuat.</p>
             <label><input type="checkbox" v-model="cfg.sound" /> Suara</label>
+            <label v-if="cfg.sound"><input type="checkbox" :checked="cfg.meme!==false" @change="cfg.meme=$event.target.checked"> Suara meme · Hihu / Boing</label>
             <label v-if="cfg.sound">
                 Volume scanner · {{cfg.volume ?? 100}}%
                 <input type="range" min="0" max="100" step="5"
@@ -440,14 +447,13 @@
             <div class="actions">
                 <button :disabled="!cfg.sound" @click="feedback(true)">
                     Tes masuk</button
-                ><button :disabled="!cfg.sound" @click="feedback(false)">
+                ><button :disabled="!cfg.sound" @click="feedback(false,true)">
                     Tes duplikat
                 </button>
             </div>
             <p>
-                Satu bunyi tinggi saat masuk HP. Dua bunyi rendah untuk duplikat
-                atau kode tidak valid. Cek status Tersimpan untuk konfirmasi
-                server.
+                {{cfg.meme!==false?'Hihu saat masuk antrean HP. Boing untuk duplikat.':'Satu bunyi tinggi saat masuk antrean HP. Dua bunyi rendah untuk duplikat.'}}
+                Cek status Tersimpan untuk konfirmasi server.
             </p>
         </article>
     </section>
