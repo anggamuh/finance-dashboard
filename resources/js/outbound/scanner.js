@@ -1,4 +1,4 @@
-import { frameLoop } from './frames.js';
+import { frameLoop, scanPass } from './frames.js';
 import { batchCodes } from './warehouse.js';
 import { prepareZXingModule, readBarcodes } from 'zxing-wasm/reader';
 import wasmUrl from 'zxing-wasm/reader/zxing_reader.wasm?url';
@@ -83,7 +83,7 @@ export function scan(video, spx, onCode) {
     let halt = false,
         last = '',
         seen = 0,
-        tick = 0,
+        misses = 0,
         legacy;
     const cancel = frameLoop(async () => {
         if (video.readyState < 2) return;
@@ -95,11 +95,12 @@ export function scan(video, spx, onCode) {
                 Math.min(video.videoHeight, video.videoWidth / ratio),
             );
         if (w && h) {
-            // Two centre passes for labels on the guide, then search the whole
-            // preview for off-centre QR codes. Keep full width on the detail pass.
-            const pass = tick++ % 3;
+            // Stay on the guide during a burst. Escalate only when it misses.
+            const pass = scanPass(misses);
             const full = pass === 2;
-            const height = full ? h : Math.min(h, Math.round(w * 0.54));
+            const height = full
+                ? h
+                : Math.min(h, Math.round(w * (pass === 0 ? 0.4 : 0.54)));
             const scale = Math.min(
                 1,
                 (pass === 0 ? 1024 : full ? 1280 : 1800) / Math.max(w, height),
@@ -145,6 +146,7 @@ export function scan(video, spx, onCode) {
                     );
                 } catch {}
             }
+            misses = code ? 0 : misses + 1;
             if (!halt && code) {
                 const now = performance.now();
                 if (code !== last || now - seen > 950) onCode(code);
@@ -152,7 +154,7 @@ export function scan(video, spx, onCode) {
                 last = code;
             }
         }
-    }, 32);
+    }, 16);
     return () => {
         halt = true;
         cancel();

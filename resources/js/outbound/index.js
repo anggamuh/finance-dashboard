@@ -27,7 +27,7 @@ const titles = [
 ];
 const logKey = 'outbound-log-' + root.user;
 const configKey = 'outbound-config-' + root.user;
-import { createApp, h } from 'vue/dist/vue.esm-bundler.js';
+import { createApp, h, toRaw } from 'vue/dist/vue.esm-bundler.js';
 import { sweep, scan } from './scanner.js';
 import {
     Maximize,
@@ -590,7 +590,7 @@ const app = createApp({
             }
         },
         save() {
-            localStorage.setItem(logKey, JSON.stringify(this.rows));
+            localStorage.setItem(logKey, JSON.stringify(toRaw(this.rows)));
         },
         async sync(create = false) {
             if (this.busy || !this.day) return;
@@ -736,7 +736,8 @@ const app = createApp({
             try {
                 const Audio = window.AudioContext || window.webkitAudioContext;
                 if (!Audio) return;
-                ctx ??= new Audio();
+                if (ctx?.state === 'running') return;
+                ctx ??= new Audio({ latencyHint: 'interactive' });
                 ctx.resume().catch(() => {});
                 const source = ctx.createBufferSource();
                 source.buffer = ctx.createBuffer(1, 1, ctx.sampleRate);
@@ -745,7 +746,7 @@ const app = createApp({
             } catch {}
         },
         feedback(ok) {
-            if (this.cfg.vibrate) navigator.vibrate?.(ok ? 45 : [95, 75, 95]);
+            if (this.cfg.vibrate) navigator.vibrate?.(ok ? 20 : [95, 75, 95]);
             if (!this.cfg.sound) return;
             this.unlock();
             if (!ctx) return;
@@ -759,13 +760,13 @@ const app = createApp({
                 o.type = 'triangle';
                 o.frequency.value = ok ? 1480 : 560;
                 g.gain.setValueAtTime(0, t);
-                g.gain.linearRampToValueAtTime(0.96 * volume, t + 0.008);
-                g.gain.setValueAtTime(0.9 * volume, t + 0.115);
-                g.gain.linearRampToValueAtTime(0, t + 0.15);
+                g.gain.linearRampToValueAtTime(0.96 * volume, t + 0.004);
+                g.gain.setValueAtTime(0.9 * volume, t + (ok ? 0.044 : 0.115));
+                g.gain.linearRampToValueAtTime(0, t + (ok ? 0.064 : 0.15));
                 o.connect(g);
                 g.connect(ctx.destination);
                 o.start(t);
-                o.stop(t + 0.16);
+                o.stop(t + (ok ? 0.07 : 0.16));
             }
         },
         validTarget() {
@@ -792,7 +793,7 @@ const app = createApp({
                 this.feedback(false);
                 return;
             }
-            const other = this.rows.find(
+            const other = toRaw(this.rows).find(
                 (r) => r.date === this.day && r.code === code,
             );
             if (
@@ -818,18 +819,22 @@ const app = createApp({
                     return;
                 }
             }
-            this.rows.unshift({
-                date: this.day,
-                time: clock(),
-                shop: this.shop,
-                folder,
-                code,
-                state: 'Antre',
-            });
+            const previous = toRaw(this.rows);
+            this.rows = [
+                {
+                    date: this.day,
+                    time: clock(),
+                    shop: this.shop,
+                    folder,
+                    code,
+                    state: 'Antre',
+                },
+                ...previous,
+            ];
             try {
                 this.save();
             } catch {
-                this.rows.shift();
+                this.rows = previous;
                 this.stop();
                 this.error = 'Penyimpanan HP penuh. Scan gagal.';
                 return;
@@ -849,6 +854,7 @@ const app = createApp({
                     audio: false,
                     video: {
                         facingMode: { ideal: 'environment' },
+                        frameRate: { ideal: this.multi ? 30 : 60 },
                         width: { ideal: 1920 },
                         height: { ideal: 1080 },
                     },

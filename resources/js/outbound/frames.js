@@ -15,7 +15,7 @@ export function frameLoop(read, minPeriod, paused = () => false) {
         } finally {
             if (!stopped) {
                 const remaining = minPeriod - (performance.now() - start);
-                timer = setTimeout(run, Math.max(6, remaining));
+                timer = setTimeout(run, Math.max(0, remaining));
             }
         }
     }
@@ -24,4 +24,9 @@ export function frameLoop(read, minPeriod, paused = () => false) {
         stopped = true;
         clearTimeout(timer);
     };
+}
+
+// Fast centre, full preview, detailed centre. After a hit restart at the guide.
+export function scanPass(misses) {
+    return [0, 2, 1][misses % 3];
 }
