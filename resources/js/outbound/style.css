@@ -783,3 +783,101 @@ input[type='checkbox'] {
         font-size: clamp(9px, 2.8vw, 12px);
     }
 }
+
+.cameraMode,
+.groupGuide {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+}
+.cameraMode button[aria-pressed='true'] {
+    background: var(--ink);
+    color: white;
+    border-color: var(--ink);
+}
+.cameraMode button[aria-pressed='true'] svg {
+    color: var(--lime);
+}
+.groupGuide {
+    position: absolute;
+    inset: 24% 10% 27%;
+    grid-template-rows: 1fr 1fr;
+    pointer-events: none;
+}
+.groupGuide svg {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    color: #8cebc5;
+    border: 1px dashed #8cebc5aa;
+    padding: 7px;
+    border-radius: 12px;
+    stroke-width: 1.2;
+}
+.groupGuide.aiming svg {
+    stroke: transparent;
+}
+.multiple p {
+    width: 94%;
+}
+.batchList {
+    max-height: 22dvh;
+    overflow: auto;
+    margin: 9px 0;
+    border-block: 1px solid #89ae9c80;
+}
+.batchList label {
+    display: flex;
+    gap: 7px;
+    flex-wrap: wrap;
+    align-items: center;
+    min-height: 44px;
+    font-size: 14px;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+.batchList small {
+    margin-left: auto;
+    color: #b33821;
+    font-weight: 600;
+}
+.expanded .batchList small {
+    color: #ffca85;
+}
+.multiPanel .actions button {
+    padding-inline: 12px;
+}
+.voiceConfig {
+    padding: 14px;
+    border: 1px solid var(--stroke);
+    border-radius: 12px;
+}
+.voiceConfig label {
+    margin: 0;
+}
+.voiceConfig .actions {
+    flex-wrap: wrap;
+}
+.voiceConfig select {
+    color: var(--ink);
+    min-height: 46px;
+    font: inherit;
+    border: 1px solid var(--stroke);
+    border-radius: 10px;
+    background: white;
+    padding: 8px;
+    flex: auto;
+}
+.spoken {
+    background: var(--lime);
+    color: var(--ink);
+    padding: 8px 12px;
+    border-radius: 10px;
+    font-weight: 600;
+}
+.multiPanel {
+    scroll-margin-bottom: 96px;
+}
+.expanded .multiPanel {
+    scroll-margin-bottom: 16px;
+}

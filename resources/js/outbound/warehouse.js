@@ -20,3 +20,33 @@ export function suggestStore(stores, code, selected) {
     });
     return hits.length === 1 && hits[0] !== selected ? hits[0] : null;
 }
+
+export function batchCodes(values, spx) {
+    const unique = new Set(values.map((value) => value.trim().toUpperCase()));
+    return [...unique].filter((code) => {
+        if (code.startsWith('SPXID'))
+            return /^SPXID[0-9]{9,16}[A-Z0-9]$/.test(code);
+        return (
+            !spx &&
+            /^[A-Z0-9][A-Z0-9._-]{4,59}$/.test(code) &&
+            !/^\d{6}[A-Z0-9]{8}$/.test(code)
+        );
+    });
+}
+
+// A read, a retry confirmed as duplicate, or a scan on another phone must not
+// announce a milestone. Count only additions acknowledged in this response.
+export function milestones(stores, items, results, interval) {
+    const reached = [];
+    if (![10, 25, 50, 100].includes(interval)) return reached;
+    stores.forEach(({ scan }, shop) => {
+        const added = items.filter(
+            (item, i) => item.shop === shop && results[i] === 'ok',
+        ).length;
+        const total = new Set(scan).size;
+        for (let n = Math.max(1, total - added + 1); n <= total; n++) {
+            if (n % interval === 0) reached.push({ shop, count: n });
+        }
+    });
+    return reached;
+}

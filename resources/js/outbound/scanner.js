@@ -1,18 +1,13 @@
+import { batchCodes } from './warehouse.js';
 import { prepareZXingModule, readBarcodes } from 'zxing-wasm/reader';
 import wasmUrl from 'zxing-wasm/reader/zxing_reader.wasm?url';
 import { BrowserMultiFormatReader } from '@zxing/browser';
 prepareZXingModule({ overrides: { locateFile: () => wasmUrl } });
 export function selectCode(values, spx) {
-    const codes = [...new Set(values.map((x) => x.trim().toUpperCase()))];
-    const preferred = codes.filter((x) => /^SPXID[0-9]{9,16}[A-Z0-9]$/.test(x));
+    const codes = batchCodes(values, spx);
+    const preferred = codes.filter((code) => code.startsWith('SPXID'));
     if (preferred.length) return preferred.length === 1 ? preferred[0] : '';
-    const valid = codes.filter(
-        (x) =>
-            /^[A-Z0-9][A-Z0-9._-]{4,59}$/.test(x) &&
-            !/^\d{6}[A-Z0-9]{8}$/.test(x) &&
-            !x.startsWith('SPXID'),
-    );
-    return !spx && valid.length === 1 ? valid[0] : '';
+    return codes.length === 1 ? codes[0] : '';
 }
 export async function decode(frame, spx) {
     const hits = await readBarcodes(frame, {
@@ -93,4 +88,41 @@ export function scan(video, spx, onCode) {
         halt = true;
         clearTimeout(timer);
     };
+}
+
+// One deliberate capture. Crop to the same visible area as object-fit: cover.
+export async function captureBatch(video, spx) {
+    const ratio = video.clientWidth / video.clientHeight;
+    const width = Math.round(
+        Math.min(video.videoWidth, video.videoHeight * ratio),
+    );
+    const height = Math.round(
+        Math.min(video.videoHeight, video.videoWidth / ratio),
+    );
+    if (!width || !height) throw Error('Camera not ready');
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const g = canvas.getContext('2d');
+    g.drawImage(
+        video,
+        (video.videoWidth - width) / 2,
+        (video.videoHeight - height) / 2,
+        width,
+        height,
+        0,
+        0,
+        width,
+        height,
+    );
+    const hits = await readBarcodes(g.getImageData(0, 0, width, height), {
+        formats: spx ? ['QRCode', 'Code128'] : [],
+        tryHarder: true,
+        tryRotate: true,
+        maxNumberOfSymbols: 30,
+    });
+    return batchCodes(
+        hits.map((hit) => hit.text),
+        spx,
+    );
 }

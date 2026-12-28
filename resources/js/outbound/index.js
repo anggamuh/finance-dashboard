@@ -1,5 +1,5 @@
 import './style.css';
-import { dailyCounts, suggestStore } from './warehouse.js';
+import { dailyCounts, suggestStore, milestones } from './warehouse.js';
 import template from './outbound.html?raw';
 const root = document.querySelector('#app').dataset;
 const pages = [
@@ -23,7 +23,7 @@ const titles = [
 const logKey = 'outbound-log-' + root.user;
 const configKey = 'outbound-config-' + root.user;
 import { createApp, h } from 'vue/dist/vue.esm-bundler.js';
-import { scan } from './scanner.js';
+import { captureBatch, scan } from './scanner.js';
 import {
     Maximize,
     Minimize,
@@ -101,6 +101,12 @@ const app = createApp({
         busy: false,
         starting: false,
         spx: true,
+        multi: false,
+        reading: false,
+        batch: [],
+        selectedCodes: [],
+        voiceStatus: '',
+        canSpeak: !!(window.speechSynthesis && window.SpeechSynthesisUtterance),
         active: false,
         light: false,
         expanded: false,
@@ -129,6 +135,35 @@ const app = createApp({
         },
         peak() {
             return Math.max(1, ...this.chart.map((d) => d.count));
+        },
+        candidates() {
+            return this.batch.map((code) => {
+                const known =
+                    this.rows.some(
+                        (r) => r.date === this.day && r.code === code,
+                    ) ||
+                    this.cache[this.day]?.some((store) =>
+                        store.scan.includes(code),
+                    );
+                const other = suggestStore(
+                    this.cache[this.day],
+                    code,
+                    this.shop,
+                );
+                return {
+                    code,
+                    reason: known
+                        ? 'Duplikat'
+                        : other !== null
+                          ? 'Cek ' + this.names[other]
+                          : '',
+                };
+            });
+        },
+        approved() {
+            return this.candidates
+                .filter((r) => !r.reason && this.selectedCodes.includes(r.code))
+                .map((r) => r.code);
         },
         summary() {
             return (this.cache[this.day] || blank()).map((d, i) => {
@@ -233,6 +268,98 @@ const app = createApp({
         this.sync();
     },
     methods: {
+        speak(shop, count, test = false) {
+            if (this.cfg.voice === false || !this.cfg.sound || !this.canSpeak)
+                return;
+            try {
+                const speech = new SpeechSynthesisUtterance(
+                    this.names[shop] + '. ' + count + ' paket tersimpan.',
+                );
+                speech.lang = 'id-ID';
+                speech.volume = (this.cfg.volume ?? 100) / 100;
+                speech.onerror = () => {
+                    this.voiceStatus =
+                        'Suara belum tersedia. Cek mesin suara bahasa Indonesia di HP.';
+                };
+                this.voiceStatus = test
+                    ? 'Memutar contoh suara…'
+                    : this.names[shop] + ' · ' + count + ' paket tersimpan';
+                if (test)
+                    speech.onend = () => {
+                        this.voiceStatus = 'Tes suara selesai.';
+                    };
+                window.speechSynthesis.speak(speech);
+            } catch {
+                this.voiceStatus = 'Notifikasi suara tidak tersedia.';
+            }
+        },
+        changeMode(multi) {
+            if (this.multi === multi) return;
+            this.stop();
+            this.multi = multi;
+            this.manual = false;
+            this.msg = '';
+        },
+        async readBatch() {
+            if (this.reading || !this.active) return;
+            const id = session;
+            this.unlock();
+            this.reading = true;
+            this.msg = '';
+            try {
+                const codes = await captureBatch(this.$refs.video, this.spx);
+                if (id !== session) return;
+                this.batch = codes;
+                this.selectedCodes = this.candidates
+                    .filter((c) => !c.reason)
+                    .map((c) => c.code);
+                if (!codes.length)
+                    this.msg =
+                        'Belum ada resi terbaca. Dekatkan kamera atau kurangi jumlah paket.';
+                else {
+                    if (!this.selectedCodes.length) this.feedback(false);
+                    await this.$nextTick();
+                    if (id === session)
+                        this.$refs.review?.scrollIntoView?.({
+                            block: 'nearest',
+                        });
+                }
+            } catch {
+                if (id === session)
+                    this.msg =
+                        'Multi-scan gagal. Coba lagi atau gunakan Scan biasa.';
+            } finally {
+                if (id === session) this.reading = false;
+            }
+        },
+        clearBatch() {
+            this.batch = [];
+            this.selectedCodes = [];
+        },
+        saveBatch() {
+            const codes = this.approved;
+            if (!codes.length || !this.validTarget()) return;
+            const items = codes.map((code) => ({
+                date: this.day,
+                time: clock(),
+                shop: this.shop,
+                folder: this.cfg.folders[this.shop],
+                code,
+                state: 'Antre',
+            }));
+            this.rows.unshift(...items);
+            try {
+                this.save();
+            } catch {
+                this.rows.splice(0, items.length);
+                this.msg = 'Penyimpanan HP penuh. Resi belum disimpan.';
+                return;
+            }
+            this.clearBatch();
+            this.msg = items.length + ' resi · Masuk antrean HP';
+            this.feedback(true);
+            this.sync();
+        },
         async loadChart() {
             const month = this.date.slice(0, 7);
             this.chart = [];
@@ -497,6 +624,28 @@ const app = createApp({
                             )
                                 this.msg = r.code + ' · Tersimpan';
                         });
+                        if (date === this.day && items.length) {
+                            if (
+                                this.msg.endsWith(' resi · Masuk antrean HP') &&
+                                !this.pending.some(
+                                    (r) =>
+                                        r.date === date && r.shop === this.shop,
+                                )
+                            ) {
+                                this.msg = this.msg.replace(
+                                    'Masuk antrean HP',
+                                    'Tersimpan',
+                                );
+                            }
+                            for (const { shop, count } of milestones(
+                                j.data,
+                                items,
+                                j.result,
+                                this.cfg.voiceStep ?? 50,
+                            )) {
+                                this.speak(shop, count);
+                            }
+                        }
                         this.cache[date] = j.data;
                         this.save();
                         if (date === this.day) this.updated = clock();
@@ -585,7 +734,8 @@ const app = createApp({
             if (!this.cfg.sound) return;
             this.unlock();
             if (!ctx) return;
-            const volume = Math.max(0, Math.min(100, this.cfg.volume ?? 100)) / 100;
+            const volume =
+                Math.max(0, Math.min(100, this.cfg.volume ?? 100)) / 100;
             if (!volume) return;
             for (let i = 0; i < (ok ? 1 : 2); i++) {
                 const t = ctx.currentTime + i * 0.205,
@@ -595,7 +745,7 @@ const app = createApp({
                 o.frequency.value = ok ? 1480 : 560;
                 g.gain.setValueAtTime(0, t);
                 g.gain.linearRampToValueAtTime(0.96 * volume, t + 0.008);
-                g.gain.setValueAtTime(0.90 * volume, t + 0.115);
+                g.gain.setValueAtTime(0.9 * volume, t + 0.115);
                 g.gain.linearRampToValueAtTime(0, t + 0.15);
                 o.connect(g);
                 g.connect(ctx.destination);
@@ -603,10 +753,8 @@ const app = createApp({
                 o.stop(t + 0.16);
             }
         },
-        add(raw, confirmed = false) {
-            if (this.choosing) return;
-            const code = raw.trim().toUpperCase(),
-                folder = this.cfg.folders[this.shop];
+        validTarget() {
+            const folder = this.cfg.folders[this.shop];
             if (
                 !/^\d{8}$/.test(this.day) ||
                 (this.sheets && !this.day.endsWith('2026')) ||
@@ -615,8 +763,15 @@ const app = createApp({
                 this.msg = this.sheets
                     ? 'Cek tanggal tahun 2026 dan nama folder'
                     : 'Cek tanggal dan nama folder';
-                return;
+                return false;
             }
+            return true;
+        },
+        add(raw, confirmed = false) {
+            if (this.choosing) return;
+            const code = raw.trim().toUpperCase(),
+                folder = this.cfg.folders[this.shop];
+            if (!this.validTarget()) return;
             if (!/^[A-Z0-9][A-Z0-9._-]{4,59}$/.test(code)) {
                 this.msg = 'Format bukan nomor resi. Coba barcode lain.';
                 this.feedback(false);
@@ -707,7 +862,9 @@ const app = createApp({
                 track.addEventListener?.('ended', () => {
                     if (id === session) this.stop();
                 });
-                const cancel = scan(video, this.spx, (code) => this.add(code));
+                const cancel = this.multi
+                    ? () => {}
+                    : scan(video, this.spx, (code) => this.add(code));
                 controls = {
                     stop() {
                         cancel();
@@ -732,6 +889,9 @@ const app = createApp({
         },
         stop() {
             session++;
+            this.reading = false;
+            this.clearBatch();
+            this.voiceStatus = '';
             this.choosing = null;
             if (this.expanded) this.collapse();
             this.awake = false;

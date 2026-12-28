@@ -55,3 +55,11 @@ Tes koneksi memakai respons simulasi. Kamera fisik dan akses Apps Script perlu d
 - Jika satu resi terdaftar di tepat satu toko lain, scanner meminta konfirmasi. Pilihan Pindah & simpan mengubah toko untuk scan selanjutnya. Jika belum ada daftar atau ada lebih dari satu kecocokan, periksa toko yang dipilih secara manual. Preferensi ini dapat diubah di Pengaturan.
 - Laporan menampilkan volume per tanggal dari CSV bulan terpilih. Tanggal yang belum pernah disinkronkan tidak disertakan.
 - Pilih Closing, toko dan tanggal, lalu Cetak / PDF. Untuk arsip akhir, pastikan antrean sudah kosong, segarkan data, lalu pilih Simpan sebagai PDF di dialog cetak bila tersedia.
+
+## Multi-scan dan suara
+
+Scan biasa tetap membaca satu resi secara otomatis. Multi-scan memakai kamera yang sama dengan tombol pengambilan terpisah. Pilih satu toko dan tanggal, mulai multi-scan, arahkan ke beberapa paket, lalu tekan Baca resi. Periksa jumlah dan kode, terutama untuk Kurir lain karena label juga dapat memiliki kode produk. Hilangkan centang yang tidak sesuai, lalu pilih Simpan. Ulangi akan membuang hasil sementara. Perubahan mode atau meninggalkan halaman juga membuang hasil yang belum dikonfirmasi.
+
+Setiap pengambilan mencari maksimal 30 simbol (QR atau barcode), termasuk kode ganda. Hanya resi unik yang memenuhi filter ditampilkan. Duplikat dan resi yang teridentifikasi milik toko lain tidak bisa dicentang. Tidak ada jaminan semua label dalam bingkai terbaca. Bila kurang, ulangi dengan lebih sedikit paket. Kamera diproses di perangkat.
+
+Pengaturan → Sebut jumlah paket tersimpan menggunakan suara browser dalam bahasa Indonesia, mengikuti Suara dan volume scanner. Default setiap 50 paket, dengan pilihan 10, 25, 50 atau 100. Pengumuman hanya dipicu saat penambahan yang dikonfirmasi server dari perangkat ini melintasi ambang toko dan tanggal aktif, bukan oleh pemuatan dashboard atau duplikat. Gunakan Tes suara di HP untuk memeriksa dukungan. Beep saat masuk antrean tetap terpisah dari konfirmasi server.
