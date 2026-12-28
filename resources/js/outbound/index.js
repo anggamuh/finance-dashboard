@@ -1,4 +1,6 @@
 import './style.css';
+import { playCue } from './cues.js';
+import { watchTorch } from './torch.js';
 import {
     dailyCounts,
     suggestStore,
@@ -132,6 +134,8 @@ const app = createApp({
         canSpeak: !!(window.speechSynthesis && window.SpeechSynthesisUtterance),
         active: false,
         light: false,
+        autoLight: false,
+        changingLight: false,
         expanded: false,
         awake: false,
         choosing: null,
@@ -403,7 +407,13 @@ const app = createApp({
             );
             this.selectedCodes.push(...available.map((r) => r.code));
             this.lastSeen = fresh.at(-1);
-            if (this.cfg.vibrate) navigator.vibrate?.(25);
+            if (
+                this.candidates.some(
+                    (r) => fresh.includes(r.code) && r.reason === 'Duplikat',
+                )
+            )
+                this.feedback(false, true);
+            else if (this.cfg.vibrate) navigator.vibrate?.(25);
             if (this.batch.length >= 30) this.reviewBatch();
         },
         reviewBatch() {
@@ -734,7 +744,16 @@ const app = createApp({
                                     (j.result[i] === 'other'
                                         ? ' di toko lain'
                                         : '');
-                                this.feedback(false);
+                                if (
+                                    !j.result
+                                        .slice(0, i)
+                                        .some((result) =>
+                                            ['exists', 'other'].includes(
+                                                result,
+                                            ),
+                                        )
+                                )
+                                    this.feedback(false, true);
                             } else if (
                                 j.result[i] === 'ok' &&
                                 this.msg.startsWith(r.code)
@@ -856,7 +875,7 @@ const app = createApp({
                 source.start();
             } catch {}
         },
-        feedback(ok) {
+        feedback(ok, duplicate = false) {
             if (this.cfg.vibrate) navigator.vibrate?.(ok ? 20 : [95, 75, 95]);
             if (!this.cfg.sound) return;
             this.unlock();
@@ -864,6 +883,12 @@ const app = createApp({
             const volume =
                 Math.max(0, Math.min(100, this.cfg.volume ?? 100)) / 100;
             if (!volume) return;
+            if (
+                (ok || duplicate) &&
+                this.cfg.meme !== false &&
+                playCue(ctx, ok, volume)
+            )
+                return;
             for (let i = 0; i < (ok ? 1 : 2); i++) {
                 const t = ctx.currentTime + i * 0.205,
                     o = ctx.createOscillator(),
@@ -912,7 +937,7 @@ const app = createApp({
                 this.cache[this.day]?.some((s) => s.scan.includes(code))
             ) {
                 this.msg = 'Duplikat · ' + code;
-                this.feedback(false);
+                this.feedback(false, true);
                 return;
             }
             // Never silently change the destination when an export is partial.
@@ -1018,8 +1043,22 @@ const app = createApp({
                           },
                       )
                     : scan(video, this.spx, (code) => this.add(code));
+                this.autoLight = !!cap.torch && this.cfg.autoFlash !== false;
+                const stopMeter = this.autoLight
+                    ? watchTorch(
+                          video,
+                          () => this.light,
+                          (value) => this.torch(value),
+                          () =>
+                              !this.autoLight ||
+                              this.reviewing ||
+                              id !== session,
+                      )
+                    : null;
                 controls = {
+                    stopMeter,
                     stop() {
+                        stopMeter?.();
                         cancel();
                         stream.getTracks().forEach((t) => t.stop());
                         video.srcObject = null;
@@ -1052,15 +1091,33 @@ const app = createApp({
             screenLock = null;
             controls?.stop();
             controls = null;
-            this.active = this.light = false;
+            this.active =
+                this.light =
+                this.autoLight =
+                this.changingLight =
+                    false;
         },
-        async torch() {
+        async torch(value) {
+            if (this.changingLight) return;
+            const id = session;
+            const automatic = typeof value === 'boolean';
+            const next = automatic ? value : !this.light;
+            if (!automatic) {
+                this.autoLight = false;
+                controls?.stopMeter?.();
+            }
+            this.changingLight = true;
             try {
                 if (!controls?.switchTorch) throw Error();
-                await controls.switchTorch(!this.light);
-                this.light = !this.light;
+                await controls.switchTorch(next);
+                if (id === session) this.light = next;
             } catch {
-                this.msg = 'Nyalakan kamera dulu. Senter perlu dukungan HP.';
+                if (id !== session) return;
+                this.autoLight = false;
+                controls?.stopMeter?.();
+                this.msg = 'Senter tidak tersedia. Periksa dukungan kamera HP.';
+            } finally {
+                if (id === session) this.changingLight = false;
             }
         },
     },
