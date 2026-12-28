@@ -1,3 +1,4 @@
+import { sharpenBars, detailStrength } from './clarity.js';
 import decoderUrl from './barcode-worker.js?worker&url';
 import { frameLoop, scanPass } from './frames.js';
 import { batchCodes } from './warehouse.js';
@@ -40,7 +41,7 @@ function createReader() {
         fallback();
     }
     return {
-        async read(ctx, options) {
+        async read(ctx, options, strength = 0) {
             const pixels = () =>
                 ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height);
             if (worker) {
@@ -49,7 +50,7 @@ function createReader() {
                     resolveRead = resolve;
                     timeout = setTimeout(fallback, 4000);
                     try {
-                        worker.postMessage({ image, options }, [
+                        worker.postMessage({ image, options, strength }, [
                             image.data.buffer,
                         ]);
                     } catch {
@@ -59,7 +60,7 @@ function createReader() {
                 if (hits) return hits;
             }
             if (closed) return [];
-            return readBarcodes(pixels(), options);
+            return readBarcodes(sharpenBars(pixels(), strength), options);
         },
         close() {
             closed = true;
@@ -126,12 +127,16 @@ export function scan(video, spx, onCode) {
             let code = '';
             try {
                 if (!legacy) {
-                    const hits = await reader.read(g, {
-                        formats: spx ? ['QRCode', 'Code128'] : [],
-                        tryHarder: pass !== 0,
-                        tryInvert: false,
-                        maxNumberOfSymbols: 5,
-                    });
+                    const hits = await reader.read(
+                        g,
+                        {
+                            formats: spx ? ['QRCode', 'Code128'] : [],
+                            tryHarder: pass !== 0,
+                            tryInvert: false,
+                            maxNumberOfSymbols: 5,
+                        },
+                        pass === 1 ? detailStrength(misses) : 0,
+                    );
                     code = selectCode(
                         hits.map((hit) => hit.text),
                         spx,
@@ -189,12 +194,16 @@ export function sweep(video, spx, shouldPause, onFrame, onFailure) {
                 try {
                     const ctx = (high ? detail : fast)(width, height);
                     ctx.drawImage(video, 0, 0, width, height);
-                    const hits = await reader.read(ctx, {
-                        formats: spx ? ['QRCode', 'Code128'] : [],
-                        tryHarder: high,
-                        tryRotate: true,
-                        maxNumberOfSymbols: 30,
-                    });
+                    const hits = await reader.read(
+                        ctx,
+                        {
+                            formats: spx ? ['QRCode', 'Code128'] : [],
+                            tryHarder: high,
+                            tryRotate: true,
+                            maxNumberOfSymbols: 30,
+                        },
+                        high && tick % 6 === 4 ? 3 : 0,
+                    );
                     failures = 0;
                     if (!stopped && !shouldPause()) {
                         const codes = batchCodes(
