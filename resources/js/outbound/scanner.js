@@ -1,3 +1,4 @@
+import decoderUrl from './barcode-worker.js?worker&url';
 import { frameLoop, scanPass } from './frames.js';
 import { batchCodes } from './warehouse.js';
 import { prepareZXingModule, readBarcodes } from 'zxing-wasm/reader';
@@ -28,7 +29,8 @@ function createReader() {
         finish(null);
     }
     try {
-        worker = new Worker(new URL('./barcode-worker.js', import.meta.url), {
+        if (navigator.onLine === false) throw Error();
+        worker = new Worker(decoderUrl, {
             type: 'module',
         });
         worker.onmessage = ({ data }) =>

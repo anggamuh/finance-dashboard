@@ -19,6 +19,7 @@ new #[Layout('layouts.guest')] class extends Component
 }; ?>
 
 <div>
+    <script>localStorage.removeItem("outbound-device")</script>
     <link rel="preconnect" href="https://fonts.bunny.net">
     <link href="https://fonts.bunny.net/css?family=fredoka:500,600,700|nunito:400,600,700,800&display=swap" rel="stylesheet" />
 

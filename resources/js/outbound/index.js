@@ -7,6 +7,9 @@ import {
 } from './warehouse.js';
 import template from './outbound.html?raw';
 const root = document.querySelector('#app').dataset;
+import { prepareOffline, restoreDevice, refreshSession } from './offline.js';
+restoreDevice(root);
+let verifySession = !!root.offline;
 const pages = [
     'scanner',
     'dashboard',
@@ -26,6 +29,8 @@ const titles = [
     'Laporan',
 ];
 const logKey = 'outbound-log-' + root.user;
+import { deviceQueue } from './queue.js';
+const queue = deviceQueue(localStorage, logKey);
 const configKey = 'outbound-config-' + root.user;
 import { createApp, h, toRaw } from 'vue/dist/vue.esm-bundler.js';
 import { sweep, scan } from './scanner.js';
@@ -98,8 +103,10 @@ const app = createApp({
             sound: true,
             vibrate: true,
         },
-        rows: JSON.parse(localStorage.getItem(logKey) || '[]'),
+        rows: queue.read(),
         cache: {},
+        disconnected: !!root.offline || navigator.onLine === false,
+        offlineState: root.offline ? 'ready' : 'loading',
         updated: '',
         error: '',
         msg: '',
@@ -260,8 +267,28 @@ const app = createApp({
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape' && this.expanded) this.collapse();
         });
+        window.addEventListener('storage', (event) => {
+            if (event.key === logKey && !this.busy && queue.changed())
+                this.rows = queue.read();
+        });
         window.addEventListener('pagehide', () => this.stop());
-        window.addEventListener('online', () => this.sync());
+        if (!root.offline) {
+            prepareOffline(import.meta.url)
+                .then((ready) => {
+                    this.offlineState = ready ? 'ready' : 'unavailable';
+                })
+                .catch(() => {
+                    this.offlineState = 'unavailable';
+                });
+        }
+        window.addEventListener('offline', () => {
+            this.disconnected = true;
+            verifySession = true;
+        });
+        window.addEventListener('online', () => {
+            verifySession = true;
+            this.sync();
+        });
         document.addEventListener('visibilitychange', () => {
             if (document.hidden) this.stop();
             else this.sync();
@@ -269,7 +296,9 @@ const app = createApp({
         setInterval(() => {
             if (
                 !document.hidden &&
-                (this.pending.length || [1, 4, 5].includes(this.page))
+                (this.disconnected ||
+                    this.pending.length ||
+                    [1, 4, 5].includes(this.page))
             )
                 this.sync();
         }, 15000);
@@ -365,6 +394,11 @@ const app = createApp({
             try {
                 this.save();
             } catch {
+                if (queue.changed()) {
+                    this.rows = queue.read();
+                    this.msg = 'Antrean berubah. Tinjau kembali sebelum menyimpan.';
+                    return;
+                }
                 this.rows.splice(0, items.length);
                 this.msg = 'Penyimpanan HP penuh. Resi belum disimpan.';
                 return;
@@ -464,11 +498,21 @@ const app = createApp({
             if (i === 6) this.loadChart();
             this.msg = '';
             window.scrollTo(0, 0);
-            if (push && location.pathname.split('/').pop() !== pages[i])
+            if (
+                !this.disconnected &&
+                push &&
+                location.pathname.split('/').pop() !== pages[i]
+            )
                 window.history.pushState({}, '', root.base + '/' + pages[i]);
             this.sync();
         },
         async api(body, path = 'sync') {
+            if (navigator.onLine === false)
+                throw Error('Offline. Antrean tetap di HP.');
+            if (verifySession) {
+                await refreshSession(root);
+                verifySession = false;
+            }
             const response = await fetch(root.base + '/' + path, {
                 method: 'POST',
                 headers: {
@@ -481,10 +525,12 @@ const app = createApp({
                 body: JSON.stringify(body),
                 signal: AbortSignal.timeout(45000),
             });
-            if ([401, 419].includes(response.status))
+            if ([401, 419].includes(response.status)) {
+                verifySession = true;
                 throw Error(
                     'Sesi habis. Masuk kembali dengan akun yang sama untuk mengirim antrean.',
                 );
+            }
             if (
                 !response.ok &&
                 response.status !== 422 &&
@@ -590,10 +636,11 @@ const app = createApp({
             }
         },
         save() {
-            localStorage.setItem(logKey, JSON.stringify(toRaw(this.rows)));
+            queue.write(toRaw(this.rows));
         },
         async sync(create = false) {
-            if (this.busy || !this.day) return;
+            if (this.busy || !this.day || navigator.onLine === false) return;
+            if (queue.changed()) this.rows = queue.read();
             this.busy = true;
             this.error = '';
             const selected = this.day;
@@ -618,6 +665,7 @@ const app = createApp({
                                 folder,
                             })),
                         });
+                        this.disconnected = false;
                         items.forEach((r, i) => {
                             r.state =
                                 {
@@ -662,17 +710,26 @@ const app = createApp({
                             }
                         }
                         this.cache[date] = j.data;
-                        this.save();
+                        if (items.length) this.save();
                         if (date === this.day) this.updated = clock();
                     } catch (e) {
-                        this.error = navigator.onLine
-                            ? e.message
-                            : 'Offline. Antrean tetap di perangkat.';
+                        if (
+                            navigator.onLine === false ||
+                            e instanceof TypeError ||
+                            e.name === 'TimeoutError'
+                        ) {
+                            this.disconnected = true;
+                            verifySession = true;
+                            this.error =
+                                'Server belum terhubung. Antrean tetap di HP.';
+                        } else this.error = e.message;
+                        break;
                     }
                 }
             } finally {
                 this.busy = false;
             }
+            if (queue.changed()) this.rows = queue.read();
             if (selected !== this.day) return this.sync();
             if (!this.error && this.pending.length)
                 setTimeout(() => this.sync(), 300);
@@ -702,7 +759,7 @@ const app = createApp({
                 return;
             const next = this.rows.filter((r) => !remove.has(r));
             try {
-                localStorage.setItem(logKey, JSON.stringify(next));
+                queue.write(next);
             } catch {
                 this.msg = 'Riwayat gagal dihapus. Cek penyimpanan browser.';
                 return;
@@ -834,6 +891,12 @@ const app = createApp({
             try {
                 this.save();
             } catch {
+                if (queue.changed()) {
+                    this.rows = queue.read();
+                    this.msg = 'Antrean berubah. Scan ulang resi ini.';
+                    this.feedback(false);
+                    return;
+                }
                 this.rows = previous;
                 this.stop();
                 this.error = 'Penyimpanan HP penuh. Scan gagal.';

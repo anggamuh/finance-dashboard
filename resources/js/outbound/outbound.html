@@ -30,6 +30,14 @@
             {{s}}
         </button>
     </div>
+    <div v-if="page===0 && !expanded" class="connection" :class="{local:disconnected}" role="status">
+        <div>
+            <strong>{{disconnected ? 'Offline · Simpan di HP' : offlineState==='ready' ? 'Siap offline' : offlineState==='loading' ? 'Menyiapkan mode offline…' : 'Offline hanya selama tab terbuka'}}</strong>
+            <small v-if="disconnected">Kirim otomatis saat tersambung. Cek duplikat server menyusul.</small>
+            <small v-else-if="pending.length">{{busy?'Mengirim ke server…':'Menunggu sinkronisasi'}}</small>
+        </div>
+        <button :disabled="busy" @click="sync()" aria-label="Sinkronkan antrean">{{pending.length}} antre <i-c n="RefreshCw"></i-c></button>
+    </div>
     <div class="notice" v-if="error&&!expanded">{{error}}</div>
     <section v-show="page===0" class="layout">
         <div ref="pane" class="capture" :class="{expanded}">
@@ -109,7 +117,7 @@
                 </p>
             </div>
             <div class="livebar" v-if="active||expanded">
-                <strong>{{scans.size}} tersimpan</strong><span>{{pending.length}} antre</span>
+                <strong>{{disconnected?'Offline':scans.size+' tersimpan'}}</strong><span>{{pending.length}} antre</span>
                 <small v-if="active" :title="awake?'Layar tetap menyala':'Layar mengikuti pengaturan HP'"><i-c n="Sun"></i-c>{{awake?'Tetap nyala':'Ikuti HP'}}</small>
             </div>
             <div v-if="expanded&&error" class="notice">{{error}}</div>
@@ -186,7 +194,7 @@
                     </button>
                 </div>
                 <div class="stats">
-                    <div><span>Sudah discan</span><em>{{scans.size}}</em></div>
+                    <div><span>Sudah discan</span><em>{{disconnected && !cache[day]?'—':scans.size}}</em></div>
                     <div><span>Antrean</span><em>{{pending.length}}</em></div>
                 </div>
                 <div class="foot">
@@ -434,7 +442,7 @@
     <div>
         <strong class="brand"><i-c n="PackageOpen"></i-c>Outbound</strong>
         <button
-            v-for="i in [1,0,4,2,5,6,3]"
+            v-for="i in (disconnected ? [0,2,3] : [1,0,4,2,5,6,3])"
             :class="{current:i===page}" :aria-label="titles[i]" :aria-current="i===page?'page':null"
             @click="go(i)"
         >
