@@ -38,6 +38,20 @@
         </div>
         <button :disabled="busy" @click="sync()" aria-label="Sinkronkan antrean">{{pending.length}} antre <i-c n="RefreshCw"></i-c></button>
     </div>
+    <details class="deviceSetup" v-if="(page===0 || page===3) && !expanded && !active && !disconnected">
+        <summary>{{installed ? 'Setelan offline' : 'Pasang aplikasi'}} · {{trusted ? 'Offline tetap aktif' : 'Offline 12 jam'}}</summary>
+        <p v-if="offlineState==='loading'">Tunggu sampai scanner siap offline.</p>
+        <template v-else-if="offlineState!=='ready'">
+            <p>File scanner belum lengkap. Periksa internet dan penyimpanan HP.</p>
+            <button @click="setupOffline">Coba lagi</button>
+        </template>
+        <template v-else>
+            <label><input type="checkbox" :checked="trusted" @change="trustDevice($event.target.checked)"> Percayai HP ini untuk offline tanpa batas 12 jam</label>
+            <p>Gunakan hanya di HP admin. Siapa pun yang membuka HP bisa melihat riwayat lokal. Keluar dari akun akan mematikan akses offline.</p>
+            <button v-if="!installed" class="primary" @click="install">Pasang Secondstar</button>
+            <p v-if="guide && !installed">Di Chrome Android, buka menu ⋮ lalu pilih Tambahkan ke layar utama → Instal. Di Safari iPhone, pilih Bagikan → Tambahkan ke Layar Utama. Buka ikon saat online dulu dan cek setelan offline di aplikasi.</p>
+        </template>
+    </details>
     <div class="notice" v-if="error&&!expanded">{{error}}</div>
     <section v-show="page===0" class="layout">
         <div ref="pane" class="capture" :class="{expanded}">

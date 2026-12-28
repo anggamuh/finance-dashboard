@@ -1,31 +1,6 @@
 import decoder from './barcode-worker.js?worker&url';
 import wasm from 'zxing-wasm/reader/zxing_reader.wasm?url';
 
-const key = 'outbound-device';
-const lifetime = 12 * 60 * 60 * 1000;
-
-export function restoreDevice(root) {
-    if (!root.offline) {
-        localStorage.setItem(
-            key,
-            JSON.stringify({
-                user: root.user,
-                sheets: root.sheets,
-                until: Date.now() + lifetime,
-            }),
-        );
-        return;
-    }
-    const device = JSON.parse(localStorage.getItem(key) || 'null');
-    if (!device?.user || !(device.until > Date.now())) {
-        document.querySelector('#app').textContent =
-            'Sambungkan internet lalu buka ulang scanner untuk memulai sesi offline.';
-        throw Error('Offline session expired');
-    }
-    root.user = device.user;
-    root.sheets = device.sheets;
-}
-
 export async function prepareOffline(entry) {
     if (
         !navigator.serviceWorker ||
@@ -52,7 +27,7 @@ export async function prepareOffline(entry) {
     const worker =
         registration.installing || registration.waiting || registration.active;
     if (!worker || worker.scriptURL !== url) return false;
-    return new Promise((resolve) => {
+    const active = await new Promise((resolve) => {
         function check() {
             if (['activated', 'redundant'].includes(worker.state)) {
                 worker.removeEventListener('statechange', check);
@@ -62,6 +37,19 @@ export async function prepareOffline(entry) {
         worker.addEventListener('statechange', check);
         check();
     });
+    if (!active) return false;
+    // Browsers can evict site data independently of the registration.
+    const files = [...params.values()];
+    const cache = await caches.open(
+        'outbound-static-v1-pwa_' + files.join('_'),
+    );
+    await Promise.all(
+        files.map(async (file) => {
+            const path = '/build/assets/' + file;
+            if (!(await cache.match(path))) await cache.add(path);
+        }),
+    );
+    return true;
 }
 
 // An offline shell has no credentials. Only resume writes for the same account.
