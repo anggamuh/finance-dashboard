@@ -90,39 +90,76 @@ export function scan(video, spx, onCode) {
     };
 }
 
-// One deliberate capture. Crop to the same visible area as object-fit: cover.
-export async function captureBatch(video, spx) {
-    const ratio = video.clientWidth / video.clientHeight;
-    const width = Math.round(
-        Math.min(video.videoWidth, video.videoHeight * ratio),
-    );
-    const height = Math.round(
-        Math.min(video.videoHeight, video.videoWidth / ratio),
-    );
-    if (!width || !height) throw Error('Camera not ready');
+// Use the complete camera view. The overlay and video share the same contain fit.
+export function sweep(video, spx, shouldPause, onFrame, onFailure) {
     const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const g = canvas.getContext('2d');
-    g.drawImage(
-        video,
-        (video.videoWidth - width) / 2,
-        (video.videoHeight - height) / 2,
-        width,
-        height,
-        0,
-        0,
-        width,
-        height,
-    );
-    const hits = await readBarcodes(g.getImageData(0, 0, width, height), {
-        formats: spx ? ['QRCode', 'Code128'] : [],
-        tryHarder: true,
-        tryRotate: true,
-        maxNumberOfSymbols: 30,
-    });
-    return batchCodes(
-        hits.map((hit) => hit.text),
-        spx,
-    );
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    let stopped = false,
+        timer,
+        tick = 0,
+        failures = 0;
+    async function run() {
+        if (stopped) return;
+        const w = video.videoWidth,
+            h = video.videoHeight;
+        if (w && h && video.readyState >= 2 && !shouldPause()) {
+            // Alternate faster previews with full detail for small barcodes.
+            const scale = Math.min(
+                1,
+                (tick++ % 3 === 0 ? 1920 : 1280) / Math.max(w, h),
+            );
+            const width = Math.round(w * scale),
+                height = Math.round(h * scale);
+            try {
+                if (canvas.width !== width || canvas.height !== height) {
+                    canvas.width = width;
+                    canvas.height = height;
+                }
+                ctx.drawImage(video, 0, 0, width, height);
+                const hits = await readBarcodes(
+                    ctx.getImageData(0, 0, width, height),
+                    {
+                        formats: spx ? ['QRCode', 'Code128'] : [],
+                        tryHarder: true,
+                        tryRotate: true,
+                        maxNumberOfSymbols: 30,
+                    },
+                );
+                failures = 0;
+                if (!stopped && !shouldPause()) {
+                    const codes = batchCodes(
+                        hits.map((hit) => hit.text),
+                        spx,
+                    );
+                    const marks = hits.flatMap(({ text, position }) => {
+                        const code = text.trim().toUpperCase();
+                        if (!codes.includes(code) || !position) return [];
+                        const points = [
+                            position.topLeft,
+                            position.topRight,
+                            position.bottomRight,
+                            position.bottomLeft,
+                        ];
+                        return [
+                            {
+                                code,
+                                points: points
+                                    .map((p) => [p.x, p.y].join(','))
+                                    .join(' '),
+                            },
+                        ];
+                    });
+                    onFrame({ width, height, codes, marks });
+                }
+            } catch {
+                if (!stopped && ++failures === 3) onFailure();
+            }
+        }
+        if (!stopped) timer = setTimeout(run, failures ? 800 : 125);
+    }
+    run();
+    return () => {
+        stopped = true;
+        clearTimeout(timer);
+    };
 }

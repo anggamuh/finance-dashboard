@@ -50,3 +50,16 @@ export function milestones(stores, items, results, interval) {
     });
     return reached;
 }
+
+// A label still under the camera after saving must not reopen the next group.
+export function collectFrame(batch, codes, ignored) {
+    const seen = new Set([...batch, ...ignored]);
+    const fresh = [];
+    for (const code of codes) {
+        if (seen.has(code)) continue;
+        if (batch.length + fresh.length >= 30) break;
+        fresh.push(code);
+        seen.add(code);
+    }
+    return fresh;
+}

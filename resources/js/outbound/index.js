@@ -1,5 +1,10 @@
 import './style.css';
-import { dailyCounts, suggestStore, milestones } from './warehouse.js';
+import {
+    dailyCounts,
+    suggestStore,
+    milestones,
+    collectFrame,
+} from './warehouse.js';
 import template from './outbound.html?raw';
 const root = document.querySelector('#app').dataset;
 const pages = [
@@ -23,7 +28,7 @@ const titles = [
 const logKey = 'outbound-log-' + root.user;
 const configKey = 'outbound-config-' + root.user;
 import { createApp, h } from 'vue/dist/vue.esm-bundler.js';
-import { captureBatch, scan } from './scanner.js';
+import { sweep, scan } from './scanner.js';
 import {
     Maximize,
     Minimize,
@@ -102,7 +107,10 @@ const app = createApp({
         starting: false,
         spx: true,
         multi: false,
-        reading: false,
+        reviewing: false,
+        frame: null,
+        ignored: [],
+        lastSeen: '',
         batch: [],
         selectedCodes: [],
         voiceStatus: '',
@@ -300,41 +308,47 @@ const app = createApp({
             this.manual = false;
             this.msg = '';
         },
-        async readBatch() {
-            if (this.reading || !this.active) return;
-            const id = session;
+        previewFrame(frame) {
+            this.ignored = this.ignored.filter((code) =>
+                frame.codes.includes(code),
+            );
+            const fresh = collectFrame(this.batch, frame.codes, this.ignored);
+            this.frame = frame;
+            if (!fresh.length) return;
+            this.batch.push(...fresh);
+            const available = this.candidates.filter(
+                (r) => fresh.includes(r.code) && !r.reason,
+            );
+            this.selectedCodes.push(...available.map((r) => r.code));
+            this.lastSeen = fresh.at(-1);
+            if (this.cfg.vibrate) navigator.vibrate?.(25);
+            if (this.batch.length >= 30) this.reviewBatch();
+        },
+        reviewBatch() {
+            if (!this.batch.length) return;
             this.unlock();
-            this.reading = true;
-            this.msg = '';
-            try {
-                const codes = await captureBatch(this.$refs.video, this.spx);
-                if (id !== session) return;
-                this.batch = codes;
-                this.selectedCodes = this.candidates
-                    .filter((c) => !c.reason)
-                    .map((c) => c.code);
-                if (!codes.length)
-                    this.msg =
-                        'Belum ada resi terbaca. Dekatkan kamera atau kurangi jumlah paket.';
-                else {
-                    if (!this.selectedCodes.length) this.feedback(false);
-                    await this.$nextTick();
-                    if (id === session)
-                        this.$refs.review?.scrollIntoView?.({
-                            block: 'nearest',
-                        });
-                }
-            } catch {
-                if (id === session)
-                    this.msg =
-                        'Multi-scan gagal. Coba lagi atau gunakan Scan biasa.';
-            } finally {
-                if (id === session) this.reading = false;
-            }
+            this.reviewing = true;
+            this.frame = null;
+            this.$nextTick(() =>
+                this.$refs.review?.scrollIntoView?.({ block: 'nearest' }),
+            );
         },
         clearBatch() {
             this.batch = [];
             this.selectedCodes = [];
+            this.frame = null;
+            this.reviewing = false;
+            this.lastSeen = '';
+        },
+        finishSweep() {
+            if (
+                this.batch.length &&
+                !confirm(
+                    'Hentikan kamera dan buang daftar yang belum disimpan?',
+                )
+            )
+                return;
+            this.stop();
         },
         saveBatch() {
             const codes = this.approved;
@@ -355,6 +369,7 @@ const app = createApp({
                 this.msg = 'Penyimpanan HP penuh. Resi belum disimpan.';
                 return;
             }
+            this.ignored = [...this.batch];
             this.clearBatch();
             this.msg = items.length + ' resi · Masuk antrean HP';
             this.feedback(true);
@@ -858,12 +873,27 @@ const app = createApp({
                     return;
                 }
                 this.active = true;
+                if (this.multi)
+                    this.$nextTick(() =>
+                        this.$refs.review?.scrollIntoView?.({
+                            block: 'nearest',
+                        }),
+                    );
                 this.stayAwake(id);
                 track.addEventListener?.('ended', () => {
                     if (id === session) this.stop();
                 });
                 const cancel = this.multi
-                    ? () => {}
+                    ? sweep(
+                          video,
+                          this.spx,
+                          () => this.reviewing,
+                          (frame) => this.previewFrame(frame),
+                          () => {
+                              this.msg =
+                                  'Kamera sulit membaca resi. Coba mulai ulang atau pilih Scan biasa.';
+                          },
+                      )
                     : scan(video, this.spx, (code) => this.add(code));
                 controls = {
                     stop() {
@@ -889,7 +919,7 @@ const app = createApp({
         },
         stop() {
             session++;
-            this.reading = false;
+            this.ignored = [];
             this.clearBatch();
             this.voiceStatus = '';
             this.choosing = null;

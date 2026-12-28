@@ -78,3 +78,21 @@ test('only confirmed local additions announce thresholds per store', () => {
         [30, 40, 50],
     );
 });
+
+import { collectFrame } from '../../resources/js/outbound/warehouse.js';
+
+test('sweep retains previous codes, skips repeats and caps each review at 30', () => {
+    const previous = ['A', 'B'];
+    assert.deepEqual(collectFrame(previous, ['B', 'C', 'C', 'D'], ['D']), [
+        'C',
+    ]);
+    assert.deepEqual(previous, ['A', 'B']);
+    assert.deepEqual(
+        collectFrame(
+            Array.from({ length: 29 }, (_, n) => String(n)),
+            ['X', 'Y'],
+            [],
+        ),
+        ['X'],
+    );
+});
