@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { frameLoop } from '../../resources/js/outbound/frames.js';
+import { frameLoop, scanPass } from '../../resources/js/outbound/frames.js';
 
 test('slow decodes never overlap and cancellation prevents further reads', async () => {
     let calls = 0;
@@ -28,4 +28,11 @@ test('a paused multi-scan never processes the review screen', () => {
     );
     cancel();
     assert.equal(reads, 0);
+});
+
+test('burst starts at the guide and misses trigger wide and detail passes', () => {
+    assert.deepEqual(
+        [0, 1, 2, 3, 4, 5, 0].map(scanPass),
+        [0, 2, 1, 0, 2, 1, 0],
+    );
 });
