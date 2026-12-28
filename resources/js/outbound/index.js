@@ -7,8 +7,10 @@ import {
 } from './warehouse.js';
 import template from './outbound.html?raw';
 const root = document.querySelector('#app').dataset;
-import { prepareOffline, restoreDevice, refreshSession } from './offline.js';
-restoreDevice(root);
+import { prepareOffline, refreshSession } from './offline.js';
+import { restoreDevice, rememberDevice, savedDevice } from './device.js';
+const trusted = restoreDevice(root);
+let installer;
 let verifySession = !!root.offline;
 const pages = [
     'scanner',
@@ -105,6 +107,12 @@ const app = createApp({
         },
         rows: queue.read(),
         cache: {},
+        trusted,
+        installed: !!(
+            window.matchMedia?.('(display-mode: standalone)').matches ||
+            navigator.standalone
+        ),
+        guide: false,
         disconnected: !!root.offline || navigator.onLine === false,
         offlineState: root.offline ? 'ready' : 'loading',
         updated: '',
@@ -272,20 +280,22 @@ const app = createApp({
                 this.rows = queue.read();
         });
         window.addEventListener('pagehide', () => this.stop());
-        if (!root.offline) {
-            prepareOffline(import.meta.url)
-                .then((ready) => {
-                    this.offlineState = ready ? 'ready' : 'unavailable';
-                })
-                .catch(() => {
-                    this.offlineState = 'unavailable';
-                });
-        }
+        window.addEventListener('beforeinstallprompt', (event) => {
+            event.preventDefault();
+            installer = event;
+        });
+        window.addEventListener('appinstalled', () => {
+            installer = null;
+            this.installed = true;
+            this.guide = false;
+        });
+        if (!root.offline) this.setupOffline();
         window.addEventListener('offline', () => {
             this.disconnected = true;
             verifySession = true;
         });
         window.addEventListener('online', () => {
+            if (this.offlineState === 'unavailable') this.setupOffline();
             verifySession = true;
             this.sync();
         });
@@ -305,6 +315,49 @@ const app = createApp({
         this.sync();
     },
     methods: {
+        async setupOffline() {
+            this.offlineState = 'loading';
+            try {
+                this.offlineState = (await prepareOffline(import.meta.url))
+                    ? 'ready'
+                    : 'unavailable';
+            } catch {
+                this.offlineState = 'unavailable';
+            }
+        },
+        trustDevice(enable) {
+            if (
+                savedDevice()?.user !== root.user ||
+                (enable && this.disconnected)
+            ) {
+                this.error =
+                    'Buka ulang scanner saat online dengan akun yang sama.';
+                return;
+            }
+            try {
+                rememberDevice(root, enable);
+                this.trusted = enable;
+                if (enable) navigator.storage?.persist?.().catch(() => {});
+            } catch {
+                this.error =
+                    'Gagal menyimpan pilihan. Periksa penyimpanan browser.';
+            }
+        },
+        async install() {
+            if (!installer) {
+                this.guide = true;
+                return;
+            }
+            const prompt = installer;
+            installer = null;
+            try {
+                await prompt.prompt();
+                const choice = await prompt.userChoice;
+                this.guide = choice.outcome !== 'accepted';
+            } catch {
+                this.guide = true;
+            }
+        },
         speak(shop, count, test = false) {
             if (this.cfg.voice === false || !this.cfg.sound || !this.canSpeak)
                 return;
@@ -396,7 +449,8 @@ const app = createApp({
             } catch {
                 if (queue.changed()) {
                     this.rows = queue.read();
-                    this.msg = 'Antrean berubah. Tinjau kembali sebelum menyimpan.';
+                    this.msg =
+                        'Antrean berubah. Tinjau kembali sebelum menyimpan.';
                     return;
                 }
                 this.rows.splice(0, items.length);

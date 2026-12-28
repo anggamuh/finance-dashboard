@@ -975,3 +975,37 @@ input[type='checkbox'] {
 .connection small {display: block; color: inherit;}
 .connection button {flex-shrink: 0; min-height: 36px; padding: 6px 10px;}
 .connection svg {width: 16px; height: 16px;}
+
+.deviceSetup {
+    font-size: 14px;
+    color: var(--ink);
+    margin-bottom: 12px;
+}
+.deviceSetup summary {
+    cursor: pointer;
+    font-weight: 650;
+    padding: 7px 0;
+    color: var(--accent);
+}
+.deviceSetup[open] {
+    background: white;
+    border: 1px solid var(--stroke);
+    padding: 8px 14px 14px;
+    border-radius: 14px;
+}
+.deviceSetup label {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    margin: 8px 0;
+}
+.deviceSetup input {
+    width: 20px;
+    height: 20px;
+    flex-shrink: 0;
+    accent-color: var(--accent);
+}
+.deviceSetup p {
+    color: var(--text);
+    margin: 8px 0 12px;
+}
