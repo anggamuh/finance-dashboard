@@ -1,3 +1,4 @@
+import { frameLoop } from './frames.js';
 import { batchCodes } from './warehouse.js';
 import { prepareZXingModule, readBarcodes } from 'zxing-wasm/reader';
 import wasmUrl from 'zxing-wasm/reader/zxing_reader.wasm?url';
@@ -9,29 +10,83 @@ export function selectCode(values, spx) {
     if (preferred.length) return preferred.length === 1 ? preferred[0] : '';
     return codes.length === 1 ? codes[0] : '';
 }
-export async function decode(frame, spx) {
-    const hits = await readBarcodes(frame, {
-        formats: spx ? ['QRCode', 'Code128'] : [],
-        tryHarder: true,
-        tryInvert: false,
-        maxNumberOfSymbols: 5,
-    });
-    return selectCode(
-        hits.map((h) => h.text),
-        spx,
-    );
+// One worker per camera session. Retain the current canvas for a synchronous
+// retry when the host blocks worker scripts or a device cannot start one.
+function createReader() {
+    let worker,
+        resolveRead,
+        timeout,
+        closed = false;
+    function finish(hits) {
+        clearTimeout(timeout);
+        resolveRead?.(hits);
+        resolveRead = null;
+    }
+    function fallback() {
+        worker?.terminate();
+        worker = null;
+        finish(null);
+    }
+    try {
+        worker = new Worker(new URL('./barcode-worker.js', import.meta.url), {
+            type: 'module',
+        });
+        worker.onmessage = ({ data }) =>
+            data === null ? fallback() : finish(data);
+        worker.onerror = fallback;
+    } catch {
+        fallback();
+    }
+    return {
+        async read(ctx, options) {
+            const pixels = () =>
+                ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height);
+            if (worker) {
+                const image = pixels();
+                const hits = await new Promise((resolve) => {
+                    resolveRead = resolve;
+                    timeout = setTimeout(fallback, 4000);
+                    try {
+                        worker.postMessage({ image, options }, [
+                            image.data.buffer,
+                        ]);
+                    } catch {
+                        fallback();
+                    }
+                });
+                if (hits) return hits;
+            }
+            if (closed) return [];
+            return readBarcodes(pixels(), options);
+        },
+        close() {
+            closed = true;
+            fallback();
+        },
+    };
+}
+
+function surface() {
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    return (width, height) => {
+        if (canvas.width !== width) canvas.width = width;
+        if (canvas.height !== height) canvas.height = height;
+        return ctx;
+    };
 }
 export function scan(video, spx, onCode) {
-    const canvas = document.createElement('canvas'),
-        g = canvas.getContext('2d', { willReadFrequently: true });
-    let timer,
-        halt = false,
+    const reader = createReader(),
+        center = surface(),
+        fine = surface(),
+        wide = surface();
+    let halt = false,
         last = '',
         seen = 0,
         tick = 0,
         legacy;
-    async function run() {
-        if (halt) return;
+    const cancel = frameLoop(async () => {
+        if (video.readyState < 2) return;
         const ratio = video.clientWidth / video.clientHeight || 1,
             w = Math.round(
                 Math.min(video.videoWidth, video.videoHeight * ratio),
@@ -40,11 +95,20 @@ export function scan(video, spx, onCode) {
                 Math.min(video.videoHeight, video.videoWidth / ratio),
             );
         if (w && h) {
-            const full = tick++ % 3 === 0;
-            const height = full ? h : Math.min(h, Math.round(w * 0.54)),
-                scale = Math.min(1, (full ? 1280 : 1800) / Math.max(w, height));
-            canvas.width = Math.round(w * scale);
-            canvas.height = Math.round(height * scale);
+            // Two centre passes for labels on the guide, then search the whole
+            // preview for off-centre QR codes. Keep full width on the detail pass.
+            const pass = tick++ % 3;
+            const full = pass === 2;
+            const height = full ? h : Math.min(h, Math.round(w * 0.54));
+            const scale = Math.min(
+                1,
+                (pass === 0 ? 1024 : full ? 1280 : 1800) / Math.max(w, height),
+            );
+            const g = (full ? wide : pass === 0 ? center : fine)(
+                Math.round(w * scale),
+                Math.round(height * scale),
+            );
+            const canvas = g.canvas;
             g.drawImage(
                 video,
                 (video.videoWidth - w) / 2,
@@ -58,11 +122,18 @@ export function scan(video, spx, onCode) {
             );
             let code = '';
             try {
-                if (!legacy)
-                    code = await decode(
-                        g.getImageData(0, 0, canvas.width, canvas.height),
+                if (!legacy) {
+                    const hits = await reader.read(g, {
+                        formats: spx ? ['QRCode', 'Code128'] : [],
+                        tryHarder: pass !== 0,
+                        tryInvert: false,
+                        maxNumberOfSymbols: 5,
+                    });
+                    code = selectCode(
+                        hits.map((hit) => hit.text),
                         spx,
                     );
+                }
             } catch {
                 legacy = new BrowserMultiFormatReader();
             }
@@ -81,85 +152,83 @@ export function scan(video, spx, onCode) {
                 last = code;
             }
         }
-        if (!halt) timer = setTimeout(run, 85);
-    }
-    run();
+    }, 32);
     return () => {
         halt = true;
-        clearTimeout(timer);
+        cancel();
+        reader.close();
     };
 }
 
 // Use the complete camera view. The overlay and video share the same contain fit.
 export function sweep(video, spx, shouldPause, onFrame, onFailure) {
-    const canvas = document.createElement('canvas');
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const reader = createReader(),
+        fast = surface(),
+        detail = surface();
     let stopped = false,
-        timer,
         tick = 0,
-        failures = 0;
-    async function run() {
-        if (stopped) return;
-        const w = video.videoWidth,
-            h = video.videoHeight;
-        if (w && h && video.readyState >= 2 && !shouldPause()) {
-            // Alternate faster previews with full detail for small barcodes.
-            const scale = Math.min(
-                1,
-                (tick++ % 3 === 0 ? 1920 : 1280) / Math.max(w, h),
-            );
-            const width = Math.round(w * scale),
-                height = Math.round(h * scale);
-            try {
-                if (canvas.width !== width || canvas.height !== height) {
-                    canvas.width = width;
-                    canvas.height = height;
-                }
-                ctx.drawImage(video, 0, 0, width, height);
-                const hits = await readBarcodes(
-                    ctx.getImageData(0, 0, width, height),
-                    {
+        failures = 0,
+        retryAt = 0;
+    const cancel = frameLoop(
+        async () => {
+            const w = video.videoWidth,
+                h = video.videoHeight;
+            if (w && h && video.readyState >= 2 && !shouldPause()) {
+                // Alternate faster previews with full detail for small barcodes.
+                const high = tick++ % 3 === 0;
+                const scale = Math.min(
+                    1,
+                    (high ? 1920 : 1280) / Math.max(w, h),
+                );
+                const width = Math.round(w * scale),
+                    height = Math.round(h * scale);
+                try {
+                    const ctx = (high ? detail : fast)(width, height);
+                    ctx.drawImage(video, 0, 0, width, height);
+                    const hits = await reader.read(ctx, {
                         formats: spx ? ['QRCode', 'Code128'] : [],
-                        tryHarder: true,
+                        tryHarder: high,
                         tryRotate: true,
                         maxNumberOfSymbols: 30,
-                    },
-                );
-                failures = 0;
-                if (!stopped && !shouldPause()) {
-                    const codes = batchCodes(
-                        hits.map((hit) => hit.text),
-                        spx,
-                    );
-                    const marks = hits.flatMap(({ text, position }) => {
-                        const code = text.trim().toUpperCase();
-                        if (!codes.includes(code) || !position) return [];
-                        const points = [
-                            position.topLeft,
-                            position.topRight,
-                            position.bottomRight,
-                            position.bottomLeft,
-                        ];
-                        return [
-                            {
-                                code,
-                                points: points
-                                    .map((p) => [p.x, p.y].join(','))
-                                    .join(' '),
-                            },
-                        ];
                     });
-                    onFrame({ width, height, codes, marks });
+                    failures = 0;
+                    if (!stopped && !shouldPause()) {
+                        const codes = batchCodes(
+                            hits.map((hit) => hit.text),
+                            spx,
+                        );
+                        const marks = hits.flatMap(({ text, position }) => {
+                            const code = text.trim().toUpperCase();
+                            if (!codes.includes(code) || !position) return [];
+                            const points = [
+                                position.topLeft,
+                                position.topRight,
+                                position.bottomRight,
+                                position.bottomLeft,
+                            ];
+                            return [
+                                {
+                                    code,
+                                    points: points
+                                        .map((p) => [p.x, p.y].join(','))
+                                        .join(' '),
+                                },
+                            ];
+                        });
+                        onFrame({ width, height, codes, marks });
+                    }
+                } catch {
+                    retryAt = performance.now() + 800;
+                    if (!stopped && ++failures === 3) onFailure();
                 }
-            } catch {
-                if (!stopped && ++failures === 3) onFailure();
             }
-        }
-        if (!stopped) timer = setTimeout(run, failures ? 800 : 125);
-    }
-    run();
+        },
+        64,
+        () => shouldPause() || performance.now() < retryAt,
+    );
     return () => {
         stopped = true;
-        clearTimeout(timer);
+        cancel();
+        reader.close();
     };
 }
