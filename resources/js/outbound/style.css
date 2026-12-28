@@ -814,9 +814,7 @@ input[type='checkbox'] {
     border-radius: 12px;
     stroke-width: 1.2;
 }
-.groupGuide.aiming svg {
-    stroke: transparent;
-}
+
 .multiple p {
     width: 94%;
 }
@@ -880,4 +878,80 @@ input[type='checkbox'] {
 }
 .expanded .multiPanel {
     scroll-margin-bottom: 16px;
+}
+
+.viewfinder,
+.markers {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+.sweeping {
+    display: flex;
+    flex-direction: column;
+    background: #071f1f;
+    height: clamp(310px, 54dvh, 650px);
+}
+.sweeping .overlay {
+    position: static;
+    order: -1;
+    padding: 6px 10px;
+}
+.sweeping .overlay small,
+.sweeping .overlay button {
+    border: none;
+    background: transparent;
+}
+.sweeping .viewfinder {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+}
+.sweeping video {
+    object-fit: contain;
+}
+.cam .sweepHint {
+    position: static;
+    transform: none;
+    border: none;
+    margin: 0 auto;
+    padding: 8px 2px;
+    background: none;
+    overflow-wrap: anywhere;
+}
+.markers polygon {
+    stroke: #15f79b;
+    stroke-width: 4;
+    fill: #15f79b22;
+    stroke-linejoin: round;
+    filter: drop-shadow(0 0 2px #003d29);
+}
+.markers .warn {
+    stroke: #ffb523;
+    fill: #ffb52326;
+}
+.sweeping.paused .viewfinder {
+    display: none;
+}
+.sweeping.paused {
+    flex: none;
+    min-height: 0;
+    height: auto;
+}
+.counts {
+    font-weight: 600;
+    font-size: 13px;
+    margin-bottom: 10px;
+}
+.counts span:first-child {
+    color: #007458;
+}
+.expanded .counts span:first-child,
+.expanded .multiPanel .link {
+    color: var(--lime);
+}
+.multiPanel .link {
+    margin: auto;
 }

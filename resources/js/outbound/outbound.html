@@ -45,17 +45,22 @@
                     Kurir lain
                 </button>
             </div>
-            <div class="cam" :class="{multiple:multi}">
-                <video muted playsinline ref="video" v-show="active"></video>
+            <div class="cam" :class="{multiple:multi,sweeping:multi&&active,paused:reviewing}">
+                <div class="viewfinder">
+                    <video muted playsinline ref="video" v-show="active"></video>
+                    <svg v-if="multi&&frame&&!reviewing" class="markers" :viewBox="'0 0 '+frame.width+' '+frame.height" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+                        <polygon v-for="mark in frame.marks" :points="mark.points" vector-effect="non-scaling-stroke" :class="{warn:!approved.includes(mark.code)}"/>
+                    </svg>
+                </div>
                 <div class="line overlay">
-                    <small><b :class="{green:active}"></b>{{multi?'Multi-scan':active?'Kamera aktif':'Kamera mati'}}</small>
+                    <small><b :class="{green:active}"></b>{{multi&&active?names[shop]+' · '+(reviewing?'Jeda':'Mode sapu'):multi?'Multi-scan':active?'Kamera aktif':'Kamera mati'}}</small>
                     <div class="tools">
                         <button v-if="active" @click="torch" aria-label="Senter" :aria-pressed="light"><i-c :n="light?'Zap':'ZapOff'"></i-c></button>
                         <button ref="toggle" @click="expanded?collapse():expand()" :aria-label="expanded?'Keluar layar penuh':'Layar penuh'"><i-c :n="expanded?'Minimize':'Maximize'"></i-c></button>
                     </div>
                 </div>
-                <div class="groupGuide" :class="{aiming:active}" v-if="multi" aria-hidden="true"><i-c v-for="i in 4" n="ScanBarcode"></i-c></div>
-                <div v-else class="target">
+                <div class="groupGuide" v-if="multi&&!active" aria-hidden="true"><i-c v-for="i in 4" n="ScanBarcode"></i-c></div>
+                <div v-else-if="!multi" class="target">
                     <svg
                         v-if="!active"
                         viewBox="0 0 240 150"
@@ -97,7 +102,8 @@
                         </g>
                     </svg>
                 </div>
-                <p v-if="multi">Arahkan ke beberapa resi satu toko, lalu tekan Baca resi</p>
+                <p v-if="multi&&!active">Geser kamera pelan-pelan di atas resi satu toko</p>
+                <p v-else-if="multi" class="sweepHint">{{reviewing?'Periksa daftar di bawah':lastSeen?'Terbaca · '+lastSeen:'Dekatkan HP ke QR atau barcode resi'}}</p>
                 <p v-else>
                     {{spx?'Arahkan ke QR kanan bawah atau barcode resi':'Arahkan ke satu barcode resi'}}
                 </p>
@@ -108,7 +114,7 @@
             </div>
             <div v-if="expanded&&error" class="notice">{{error}}</div>
             <div v-if="multi && active" class="multiPanel" ref="review">
-                <template v-if="batch.length">
+                <template v-if="reviewing">
                     <strong>{{names[shop]}} · {{batch.length}} resi unik terbaca</strong>
                     <div class="batchList">
                         <label v-for="row in candidates" :key="row.code">
@@ -117,13 +123,17 @@
                         </label>
                     </div>
                     <div class="actions">
-                        <button @click="clearBatch">Ulangi</button>
+                        <button @click="reviewing=false">Lanjut sapu</button>
                         <button class="primary" :disabled="!approved.length" @click="saveBatch">Simpan {{approved.length}} resi</button>
                     </div>
+                    <button class="link" @click="finishSweep">Hentikan & buang daftar</button>
                 </template>
-                <div v-else class="actions">
-                    <button class="primary" @click="readBatch" :disabled="reading"><i-c n="ScanLine"></i-c>{{reading?'Membaca…':'Baca resi'}}</button>
-                    <button @click="stop">Hentikan</button>
+                <div v-else class="sweepControls">
+                    <div class="line counts"><span>{{approved.length}} siap</span><span>{{batch.length-approved.length}} dilewati</span><span>{{batch.length}} / 30</span></div>
+                    <div class="actions">
+                        <button class="primary" @click="reviewBatch" :disabled="!batch.length">Tinjau {{batch.length}} resi</button>
+                        <button @click="finishSweep">Hentikan</button>
+                    </div>
                 </div>
             </div>
             <div v-else-if="choosing" class="confirm" role="alert">
