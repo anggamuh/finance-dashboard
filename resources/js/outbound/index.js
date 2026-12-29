@@ -1,4 +1,5 @@
 import './style.css';
+import { cameraRequest, cameraSession, profileName } from './camera.js';
 import { receiptBatch, stampTickets } from './receipts.js';
 import { sendWhenFree } from './retry.js';
 import { playCue, prepareHihu } from './cues.js';
@@ -128,6 +129,7 @@ const app = createApp({
         busy: false,
         syncWait: '',
         starting: false,
+        cameraInfo: '',
         spx: true,
         multi: false,
         reviewing: false,
@@ -153,6 +155,9 @@ const app = createApp({
         query: '',
     }),
     computed: {
+        performanceMode() {
+            return profileName(this.cfg.cameraMode, navigator.userAgent);
+        },
         totals() {
             return this.summary.reduce(
                 (acc, d) => ({
@@ -1085,12 +1090,7 @@ const app = createApp({
             try {
                 stream = await navigator.mediaDevices.getUserMedia({
                     audio: false,
-                    video: {
-                        facingMode: { ideal: 'environment' },
-                        frameRate: { ideal: this.multi ? 30 : 60 },
-                        width: { ideal: 1920 },
-                        height: { ideal: 1080 },
-                    },
+                    video: cameraRequest(this.performanceMode, this.multi),
                 });
                 const track = stream.getVideoTracks()[0],
                     cap = track.getCapabilities?.() || {};
@@ -1122,6 +1122,16 @@ const app = createApp({
                 track.addEventListener?.('ended', () => {
                     if (id === session) this.stop();
                 });
+                const camera = cameraSession(
+                    track,
+                    video,
+                    cap,
+                    this.performanceMode,
+                    this.multi,
+                    (info) => {
+                        if (id === session) this.cameraInfo = info;
+                    },
+                );
                 const cancel = this.multi
                     ? sweep(
                           video,
@@ -1132,8 +1142,9 @@ const app = createApp({
                               this.msg =
                                   'Kamera sulit membaca resi. Coba mulai ulang atau pilih Scan biasa.';
                           },
+                          camera,
                       )
-                    : scan(video, this.spx, (code) => this.add(code));
+                    : scan(video, this.spx, (code) => this.add(code), camera);
                 this.autoLight = !!cap.torch && this.cfg.autoFlash !== false;
                 const stopMeter = this.autoLight
                     ? watchTorch(
@@ -1150,6 +1161,7 @@ const app = createApp({
                     stopMeter,
                     stop() {
                         stopMeter?.();
+                        camera.close();
                         cancel();
                         stream.getTracks().forEach((t) => t.stop());
                         video.srcObject = null;
@@ -1172,6 +1184,7 @@ const app = createApp({
         },
         stop() {
             session++;
+            this.cameraInfo = '';
             this.ignored = [];
             this.clearBatch();
             this.voiceStatus = '';
