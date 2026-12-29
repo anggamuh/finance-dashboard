@@ -430,7 +430,27 @@
             <label><input type="checkbox" :checked="cfg.checkStore!==false" @change="cfg.checkStore=$event.target.checked" /> Konfirmasi jika resi cocok dengan toko lain</label>
             <p>Berdasarkan daftar online yang sudah dimuat.</p>
             <label><input type="checkbox" v-model="cfg.sound" /> Suara</label>
-            <label v-if="cfg.sound"><input type="checkbox" :checked="cfg.meme!==false" @change="cfg.meme=$event.target.checked"> Suara meme · Hihu / Paham!</label>
+            <div v-if="cfg.sound" class="soundPicker">
+                <section class="voiceConfig" v-for="field in soundFields" :key="field.key">
+                    <label class="cameraChoice">{{field.label}}
+                        <select :aria-label="field.label" :disabled="soundBusy" :value="soundChoice(cfg,field.key)" @change="chooseSound(field.key,$event.target.value)">
+                            <option value="hihu">Hihu</option>
+                            <option value="paham">Paham!</option>
+                            <option value="boing">Boing</option>
+                            <option value="beep">Bip klasik</option>
+                            <option v-for="clip in customSounds" :key="clip.id" :value="clip.id">{{clip.name}}</option>
+                        </select>
+                    </label>
+                    <div class="actions">
+                        <button :disabled="soundBusy||cfg.volume===0" @click="feedback(field.key==='successSound',field.key==='duplicateSound')">{{field.test}}</button>
+                        <button :disabled="soundBusy" @click="$event.currentTarget.nextElementSibling.click()">Pilih file</button>
+                        <input type="file" hidden style="display:none" accept="audio/*,.mp3,.wav" :aria-label="'File '+field.label" @change="addSound($event,field.key)">
+                        <button class="link" v-if="soundChoice(cfg,field.key).startsWith('file-')" :disabled="soundBusy" @click="removeSound(soundChoice(cfg,field.key))">Hapus file</button>
+                    </div>
+                </section>
+                <p>Audio maksimal 5 detik dan 1 MB. File hanya tersimpan di browser ini untuk akunmu dan bisa dipakai offline.</p>
+                <p role="status" v-if="soundNotice">{{soundNotice}}</p>
+            </div>
             <label v-if="cfg.sound">
                 Volume scanner · {{cfg.volume ?? 100}}%
                 <input type="range" min="0" max="100" step="5"
@@ -453,15 +473,8 @@
                 </template>
             </div>
             <label><input type="checkbox" v-model="cfg.vibrate" /> Getar</label>
-            <div class="actions">
-                <button :disabled="!cfg.sound" @click="feedback(true)">
-                    Tes masuk</button
-                ><button :disabled="!cfg.sound" @click="feedback(false,true)">
-                    Tes duplikat
-                </button>
-            </div>
             <p>
-                {{cfg.meme!==false?'Hihu saat masuk antrean HP. Paham! untuk duplikat.':'Satu bunyi tinggi saat masuk antrean HP. Dua bunyi rendah untuk duplikat.'}}
+                Bunyi masuk menandakan resi sudah masuk antrean HP.
                 Cek status Tersimpan untuk konfirmasi server.
             </p>
         </article>

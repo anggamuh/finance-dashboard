@@ -97,23 +97,49 @@ export function cartoon(ok) {
     return out;
 }
 
-export function playCue(ctx, ok, volume) {
+export function cacheSound(id, clip) {
+    if (clip) clips.set(id, clip);
+    else clips.delete(id);
+}
+
+export function loadSound(ctx, id, read) {
+    if (clips.has(id) || loading.has(id)) return;
+    const pending = read()
+        .then((bytes) => ctx.decodeAudioData(bytes))
+        .then((buffer) => clips.set(id, buffer))
+        .catch(() => {})
+        .finally(() => loading.delete(id));
+    loading.set(id, pending);
+}
+
+export function stopCue() {
+    sequence++;
+    if (!current) return;
+    const now = current.ctx.currentTime;
+    current.gain.gain.setTargetAtTime(0, now, 0.002);
+    current.src.stop(now + 0.01);
+    current = null;
+}
+
+export function playCue(ctx, ok, volume, key = ok) {
     const request = ++sequence;
-    if (loading.has(ok)) {
-        loading.get(ok).then(() => {
-            if (request === sequence) playCue(ctx, ok, volume);
+    if (loading.has(key)) {
+        loading.get(key).then(() => {
+            if (request === sequence) playCue(ctx, ok, volume, key);
         });
         return true;
     }
     try {
-        if (!clips.has(ok)) {
-            const samples = cartoon(ok);
+        if (!clips.has(key)) {
+            const samples = cartoon(
+                key === true || (key !== false && key !== 'boing' && ok),
+            );
             const clip = ctx.createBuffer(1, samples.length, rate);
             clip.copyToChannel(samples, 0);
-            clips.set(ok, clip);
+            clips.set(key, clip);
         }
         const src = ctx.createBufferSource();
-        src.buffer = clips.get(ok);
+        src.buffer = clips.get(key);
         const gain = ctx.createGain();
         gain.gain.value = volume;
         src.connect(gain);
@@ -123,7 +149,7 @@ export function playCue(ctx, ok, volume) {
             current.gain.gain.setTargetAtTime(0, now, 0.002);
             current.src.stop(now + 0.01);
         }
-        current = { src, gain };
+        current = { src, gain, ctx };
         src.onended = () => {
             if (current?.src === src) current = null;
         };
