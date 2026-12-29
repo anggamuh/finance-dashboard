@@ -1,26 +1,28 @@
-// The recording ships inside the offline scanner bundle. Keep the synthesized
+// Both recordings ship inside the offline scanner bundle. Keep the synthesized
 // version as a fallback for devices without an MP3 decoder.
 const tau = 2 * Math.PI;
 const rate = 24000;
 const clips = new Map();
-let current, loading;
+const loading = new Map();
+let current;
 let sequence = 0;
 
-export function prepareHihu(ctx, url) {
-    if (loading || clips.has(true) || !ctx.decodeAudioData) return;
+export function prepareCue(ctx, ok, url) {
+    if (loading.has(ok) || clips.has(ok) || !ctx.decodeAudioData) return;
     try {
         const bytes = Uint8Array.from(atob(url.split(',')[1]), (c) =>
             c.charCodeAt(0),
         );
-        loading = ctx
+        const pending = ctx
             .decodeAudioData(bytes.buffer)
-            .then((buffer) => clips.set(true, buffer))
+            .then((buffer) => clips.set(ok, buffer))
             .catch(() => {})
             .finally(() => {
-                loading = null;
+                loading.delete(ok);
             });
+        loading.set(ok, pending);
     } catch {
-        loading = null;
+        loading.delete(ok);
     }
 }
 
@@ -97,9 +99,9 @@ export function cartoon(ok) {
 
 export function playCue(ctx, ok, volume) {
     const request = ++sequence;
-    if (ok && loading) {
-        loading.then(() => {
-            if (request === sequence) playCue(ctx, true, volume);
+    if (loading.has(ok)) {
+        loading.get(ok).then(() => {
+            if (request === sequence) playCue(ctx, ok, volume);
         });
         return true;
     }
