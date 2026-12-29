@@ -3,7 +3,8 @@ import { cameraRequest, cameraSession, profileName } from './camera.js';
 import { receiptBatch, stampTickets } from './receipts.js';
 import { sendWhenFree } from './retry.js';
 import paham from './paham.mp3?inline';
-import { playCue, prepareCue } from './cues.js';
+import { soundStore, soundChoice, validateSound } from './sounds.js';
+import { cacheSound, loadSound, stopCue, playCue, prepareCue } from './cues.js';
 import hihu from './hihu.mp3?inline';
 import { watchTorch } from './torch.js';
 import {
@@ -40,6 +41,7 @@ const titles = [
 const logKey = 'outbound-log-' + root.user;
 import { deviceQueue } from './queue.js';
 const queue = deviceQueue(localStorage, logKey);
+const sounds = soundStore(root.user);
 const configKey = 'outbound-config-' + root.user;
 import { createApp, h, toRaw } from 'vue/dist/vue.esm-bundler.js';
 import { sweep, scan } from './scanner.js';
@@ -139,6 +141,17 @@ const app = createApp({
         lastSeen: '',
         batch: [],
         selectedCodes: [],
+        customSounds: [],
+        soundNotice: '',
+        soundBusy: false,
+        soundFields: [
+            { key: 'successSound', label: 'Resi masuk', test: 'Tes masuk' },
+            {
+                key: 'duplicateSound',
+                label: 'Resi duplikat',
+                test: 'Tes duplikat',
+            },
+        ],
         voiceStatus: '',
         canSpeak: !!(window.speechSynthesis && window.SpeechSynthesisUtterance),
         active: false,
@@ -292,6 +305,15 @@ const app = createApp({
         },
     },
     mounted() {
+        sounds
+            .list()
+            .then((list) => {
+                this.customSounds = list;
+            })
+            .catch(() => {
+                this.soundNotice =
+                    'Penyimpanan audio tidak tersedia. Suara bawaan tetap bisa dipakai.';
+            });
         window.addEventListener('popstate', () =>
             this.go(pages.indexOf(location.pathname.split('/').pop()), false),
         );
@@ -958,6 +980,64 @@ const app = createApp({
                 this.busy = false;
             }
         },
+        soundChoice,
+        chooseSound(key, choice) {
+            stopCue();
+            this.cfg[key] = choice;
+            this.soundNotice = '';
+            this.unlock();
+            if (ctx && choice.startsWith('file-'))
+                loadSound(ctx, choice, () => sounds.load(choice));
+        },
+        async addSound(event, key) {
+            const file = event.target.files?.[0];
+            event.target.value = '';
+            if (!file || this.soundBusy) return;
+            this.soundBusy = true;
+            this.unlock();
+            try {
+                const buffer = await validateSound(ctx, file);
+                const id = 'file-' + crypto.randomUUID();
+                await sounds.save(id, file);
+                this.customSounds.push({ id, name: file.name });
+                cacheSound(id, buffer);
+                this.chooseSound(key, id);
+                this.soundNotice =
+                    file.name + ' dipilih. Tekan tombol tes untuk mendengar.';
+            } catch (e) {
+                this.soundNotice =
+                    e.name === 'Error'
+                        ? e.message
+                        : 'Gagal menyimpan audio. Periksa ruang penyimpanan HP.';
+            } finally {
+                this.soundBusy = false;
+            }
+        },
+        async removeSound(id) {
+            if (
+                !id.startsWith('file-') ||
+                !confirm(
+                    'Hapus suara ini dari HP? Pilihan yang menggunakannya akan kembali ke suara bawaan.',
+                )
+            )
+                return;
+            this.soundBusy = true;
+            try {
+                await sounds.remove(id);
+                stopCue();
+                cacheSound(id, null);
+                this.customSounds = this.customSounds.filter(
+                    (item) => item.id !== id,
+                );
+                for (const { key } of this.soundFields)
+                    if (this.cfg[key] === id) delete this.cfg[key];
+                this.soundNotice = 'Suara dihapus dari HP.';
+            } catch {
+                this.soundNotice = 'Suara gagal dihapus.';
+            } finally {
+                this.soundBusy = false;
+            }
+        },
         unlock() {
             try {
                 const Audio = window.AudioContext || window.webkitAudioContext;
@@ -966,6 +1046,11 @@ const app = createApp({
                 ctx ??= new Audio({ latencyHint: 'interactive' });
                 prepareCue(ctx, true, hihu);
                 prepareCue(ctx, false, paham);
+                for (const { key } of this.soundFields) {
+                    const id = soundChoice(this.cfg, key);
+                    if (id.startsWith('file-'))
+                        loadSound(ctx, id, () => sounds.load(id));
+                }
                 ctx.resume().catch(() => {});
                 const source = ctx.createBufferSource();
                 source.buffer = ctx.createBuffer(1, 1, ctx.sampleRate);
@@ -981,12 +1066,23 @@ const app = createApp({
             const volume =
                 Math.max(0, Math.min(100, this.cfg.volume ?? 100)) / 100;
             if (!volume) return;
-            if (
-                (ok || duplicate) &&
-                this.cfg.meme !== false &&
-                playCue(ctx, ok, volume)
-            )
-                return;
+            const choice =
+                ok || duplicate
+                    ? soundChoice(
+                          this.cfg,
+                          ok ? 'successSound' : 'duplicateSound',
+                      )
+                    : 'beep';
+            if (choice !== 'beep') {
+                const key =
+                    choice === 'hihu'
+                        ? true
+                        : choice === 'paham'
+                          ? false
+                          : choice;
+                if (playCue(ctx, ok, volume, key)) return;
+            }
+            stopCue();
             for (let i = 0; i < (ok ? 1 : 2); i++) {
                 const t = ctx.currentTime + i * 0.205,
                     o = ctx.createOscillator(),

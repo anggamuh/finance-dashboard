@@ -1030,3 +1030,20 @@ label.cameraChoice {
     padding: 10px;
     border-radius: 10px;
 }
+
+.soundPicker {
+    display: grid;
+    gap: 10px;
+    min-width: 0;
+}
+.soundPicker .voiceConfig, .soundPicker select {
+    min-width: 0;
+    max-width: 100%;
+}
+.soundPicker .actions {
+    margin-top: 10px;
+}
+.soundPicker p {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
