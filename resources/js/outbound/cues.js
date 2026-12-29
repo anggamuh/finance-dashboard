@@ -1,8 +1,28 @@
-// Short, locally synthesized cartoon effects. No network or speech queue.
+// The recording ships inside the offline scanner bundle. Keep the synthesized
+// version as a fallback for devices without an MP3 decoder.
 const tau = 2 * Math.PI;
 const rate = 24000;
 const clips = new Map();
-let current;
+let current, loading;
+let sequence = 0;
+
+export function prepareHihu(ctx, url) {
+    if (loading || clips.has(true) || !ctx.decodeAudioData) return;
+    try {
+        const bytes = Uint8Array.from(atob(url.split(',')[1]), (c) =>
+            c.charCodeAt(0),
+        );
+        loading = ctx
+            .decodeAudioData(bytes.buffer)
+            .then((buffer) => clips.set(true, buffer))
+            .catch(() => {})
+            .finally(() => {
+                loading = null;
+            });
+    } catch {
+        loading = null;
+    }
+}
 
 function vowel(out, start, duration, pitch, glide, formants) {
     let phase = 0,
@@ -76,6 +96,13 @@ export function cartoon(ok) {
 }
 
 export function playCue(ctx, ok, volume) {
+    const request = ++sequence;
+    if (ok && loading) {
+        loading.then(() => {
+            if (request === sequence) playCue(ctx, true, volume);
+        });
+        return true;
+    }
     try {
         if (!clips.has(ok)) {
             const samples = cartoon(ok);

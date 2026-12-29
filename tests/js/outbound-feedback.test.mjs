@@ -24,3 +24,26 @@ test('short local cues are distinct, finite and leave headroom', () => {
         assert.ok(Math.abs(clip.at(-1)) < 0.01);
     }
 });
+
+test('a duplicate supersedes a success still decoding, then the recording is reused', async () => {
+    const { prepareHihu, playCue } = await import('../../resources/js/outbound/cues.js');
+    let finish;
+    const played = [];
+    const ctx = {
+        currentTime: 0,
+        decodeAudioData: () => new Promise(resolve => { finish = resolve; }),
+        createBuffer: () => ({ label: 'boing', copyToChannel() {} }),
+        createBufferSource: () => ({
+            connect() {}, stop() {}, start() { played.push(this.buffer.label); },
+        }),
+        createGain: () => ({ connect() {}, gain: { setTargetAtTime() {} } }),
+    };
+    prepareHihu(ctx, 'data:audio/mpeg;base64,AQ==');
+    playCue(ctx, true, 1);
+    playCue(ctx, false, 1);
+    finish({label: 'recording'});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(played, ['boing']);
+    playCue(ctx, true, 1);
+    assert.deepEqual(played, ['boing', 'recording']);
+});
