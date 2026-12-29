@@ -1,3 +1,4 @@
+import { nativeReader } from './camera.js';
 import { sharpenBars, detailStrength } from './clarity.js';
 import decoderUrl from './barcode-worker.js?worker&url';
 import { frameLoop, scanPass } from './frames.js';
@@ -78,7 +79,8 @@ function surface() {
         return ctx;
     };
 }
-export function scan(video, spx, onCode) {
+export function scan(video, spx, onCode, camera) {
+    const native = nativeReader(spx ? globalThis.BarcodeDetector : null);
     const reader = createReader(),
         center = surface(),
         fine = surface(),
@@ -90,6 +92,7 @@ export function scan(video, spx, onCode) {
         legacy;
     const cancel = frameLoop(async () => {
         if (video.readyState < 2) return;
+        const start = performance.now();
         const ratio = video.clientWidth / video.clientHeight || 1,
             w = Math.round(
                 Math.min(video.videoWidth, video.videoHeight * ratio),
@@ -106,7 +109,17 @@ export function scan(video, spx, onCode) {
                 : Math.min(h, Math.round(w * (pass === 0 ? 0.4 : 0.54)));
             const scale = Math.min(
                 1,
-                (pass === 0 ? 1024 : full ? 1280 : 1800) / Math.max(w, height),
+                (camera.budget.limit === 1280
+                    ? pass === 0
+                        ? 800
+                        : full
+                          ? 960
+                          : 1280
+                    : pass === 0
+                      ? 1024
+                      : full
+                        ? 1280
+                        : 1800) / Math.max(w, height),
             );
             const g = (full ? wide : pass === 0 ? center : fine)(
                 Math.round(w * scale),
@@ -124,9 +137,11 @@ export function scan(video, spx, onCode) {
                 canvas.width,
                 canvas.height,
             );
-            let code = '';
+            const values = pass === 0 && spx ? await native(canvas) : null;
+            if (halt) return;
+            let code = values ? selectCode(values, spx) : '';
             try {
-                if (!legacy) {
+                if (!legacy && !code) {
                     const hits = await reader.read(
                         g,
                         {
@@ -145,7 +160,7 @@ export function scan(video, spx, onCode) {
             } catch {
                 legacy = new BrowserMultiFormatReader();
             }
-            if (legacy) {
+            if (legacy && !code) {
                 try {
                     code = selectCode(
                         [legacy.decodeFromCanvas(canvas).getText()],
@@ -153,6 +168,7 @@ export function scan(video, spx, onCode) {
                     );
                 } catch {}
             }
+            camera.sample(!!code, performance.now() - start);
             misses = code ? 0 : misses + 1;
             if (!halt && code) {
                 const now = performance.now();
@@ -161,7 +177,7 @@ export function scan(video, spx, onCode) {
                 last = code;
             }
         }
-    }, 16);
+    }, camera.budget.period);
     return () => {
         halt = true;
         cancel();
@@ -170,7 +186,7 @@ export function scan(video, spx, onCode) {
 }
 
 // Use the complete camera view. The overlay and video share the same contain fit.
-export function sweep(video, spx, shouldPause, onFrame, onFailure) {
+export function sweep(video, spx, shouldPause, onFrame, onFailure, camera) {
     const reader = createReader(),
         fast = surface(),
         detail = surface();
@@ -184,10 +200,15 @@ export function sweep(video, spx, shouldPause, onFrame, onFailure) {
                 h = video.videoHeight;
             if (w && h && video.readyState >= 2 && !shouldPause()) {
                 // Alternate faster previews with full detail for small barcodes.
+                const start = performance.now();
                 const high = tick++ % 3 === 0;
                 const scale = Math.min(
                     1,
-                    (high ? 1920 : 1280) / Math.max(w, h),
+                    (high
+                        ? camera.budget.limit
+                        : camera.budget.limit === 1280
+                          ? 960
+                          : 1280) / Math.max(w, h),
                 );
                 const width = Math.round(w * scale),
                     height = Math.round(h * scale);
@@ -228,6 +249,10 @@ export function sweep(video, spx, shouldPause, onFrame, onFailure) {
                                 },
                             ];
                         });
+                        camera.sample(
+                            codes.length > 0,
+                            performance.now() - start,
+                        );
                         onFrame({ width, height, codes, marks });
                     }
                 } catch {
@@ -236,7 +261,7 @@ export function sweep(video, spx, shouldPause, onFrame, onFailure) {
                 }
             }
         },
-        64,
+        camera.budget.period,
         () => shouldPause() || performance.now() < retryAt,
     );
     return () => {

@@ -133,6 +133,7 @@
                     {{spx?'Arahkan ke QR kanan bawah atau barcode resi':'Arahkan ke satu barcode resi'}}
                 </p>
             </div>
+            <small class="cameraInfo" v-if="active && !expanded">{{cameraInfo}}</small>
             <div class="livebar" v-if="active||expanded">
                 <strong>{{disconnected?'Offline':scans.size+' tersimpan'}}</strong><span>{{localPending}} HP · {{serverPending}} server</span>
                 <small v-if="active" :title="awake?'Layar tetap menyala':'Layar mengikuti pengaturan HP'"><i-c n="Sun"></i-c>{{awake?'Tetap nyala':'Ikuti HP'}}</small>
@@ -414,6 +415,14 @@
         </article>
         <article>
             <h2>Preferensi scanner</h2>
+            <label class="cameraChoice">Performa kamera
+                <select aria-label="Performa kamera" :value="performanceMode" @change="cfg.cameraMode=$event.target.value">
+                    <option value="light">Ringan · 720p / 24 FPS</option>
+                    <option value="balanced">Balanced · Adaptif / 30 FPS</option>
+                    <option value="turbo">Turbo · 1080p / 60 FPS</option>
+                </select>
+            </label>
+            <p>Target mengikuti kemampuan kamera. Balanced menyesuaikan detail pemindaian saat HP melambat. Multi-scan menargetkan hingga 30 FPS.</p>
             <label><input type="checkbox" :checked="cfg.autoFlash!==false" @change="cfg.autoFlash=$event.target.checked"> Senter otomatis</label>
             <p>Jika kamera mendukung, senter menyala saat gelap. Ketuk ikon petir untuk kontrol manual sampai kamera dihentikan.</p>
             <label><input type="checkbox" :checked="cfg.keepAwake!==false" @change="cfg.keepAwake=$event.target.checked" /> Jaga layar tetap menyala saat kamera aktif</label>

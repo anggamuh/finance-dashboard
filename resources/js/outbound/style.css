@@ -1009,3 +1009,24 @@ input[type='checkbox'] {
     color: var(--text);
     margin: 8px 0 12px;
 }
+
+.cameraInfo {
+    display: block;
+    text-align: center;
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+    margin-top: 6px;
+}
+label.cameraChoice {
+    display: grid;
+    gap: 6px;
+}
+.cameraChoice select {
+    font: inherit;
+    width: 100%;
+    color: var(--ink);
+    background: white;
+    border: 1px solid var(--stroke);
+    padding: 10px;
+    border-radius: 10px;
+}
