@@ -1,7 +1,8 @@
 import './style.css';
 import { receiptBatch, stampTickets } from './receipts.js';
 import { sendWhenFree } from './retry.js';
-import { playCue } from './cues.js';
+import { playCue, prepareHihu } from './cues.js';
+import hihu from './hihu.mp3?inline';
 import { watchTorch } from './torch.js';
 import {
     dailyCounts,
@@ -957,6 +958,7 @@ const app = createApp({
                 if (!Audio) return;
                 if (ctx?.state === 'running') return;
                 ctx ??= new Audio({ latencyHint: 'interactive' });
+                prepareHihu(ctx, hihu);
                 ctx.resume().catch(() => {});
                 const source = ctx.createBufferSource();
                 source.buffer = ctx.createBuffer(1, 1, ctx.sampleRate);
