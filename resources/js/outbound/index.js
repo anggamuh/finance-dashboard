@@ -2,7 +2,8 @@ import './style.css';
 import { cameraRequest, cameraSession, profileName } from './camera.js';
 import { receiptBatch, stampTickets } from './receipts.js';
 import { sendWhenFree } from './retry.js';
-import { playCue, prepareHihu } from './cues.js';
+import paham from './paham.mp3?inline';
+import { playCue, prepareCue } from './cues.js';
 import hihu from './hihu.mp3?inline';
 import { watchTorch } from './torch.js';
 import {
@@ -963,7 +964,8 @@ const app = createApp({
                 if (!Audio) return;
                 if (ctx?.state === 'running') return;
                 ctx ??= new Audio({ latencyHint: 'interactive' });
-                prepareHihu(ctx, hihu);
+                prepareCue(ctx, true, hihu);
+                prepareCue(ctx, false, paham);
                 ctx.resume().catch(() => {});
                 const source = ctx.createBufferSource();
                 source.buffer = ctx.createBuffer(1, 1, ctx.sampleRate);

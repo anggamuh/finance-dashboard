@@ -26,24 +26,26 @@ test('short local cues are distinct, finite and leave headroom', () => {
 });
 
 test('a duplicate supersedes a success still decoding, then the recording is reused', async () => {
-    const { prepareHihu, playCue } = await import('../../resources/js/outbound/cues.js');
-    let finish;
+    const { prepareCue, playCue } = await import('../../resources/js/outbound/cues.js');
+    const finish = [];
     const played = [];
     const ctx = {
         currentTime: 0,
-        decodeAudioData: () => new Promise(resolve => { finish = resolve; }),
+        decodeAudioData: () => new Promise(resolve => { finish.push(resolve); }),
         createBuffer: () => ({ label: 'boing', copyToChannel() {} }),
         createBufferSource: () => ({
             connect() {}, stop() {}, start() { played.push(this.buffer.label); },
         }),
         createGain: () => ({ connect() {}, gain: { setTargetAtTime() {} } }),
     };
-    prepareHihu(ctx, 'data:audio/mpeg;base64,AQ==');
+    prepareCue(ctx, true, 'data:audio/mpeg;base64,AQ==');
+    prepareCue(ctx, false, 'data:audio/mpeg;base64,Ag==');
     playCue(ctx, true, 1);
     playCue(ctx, false, 1);
-    finish({label: 'recording'});
+    finish[1]({label: 'paham'});
+    finish[0]({label: 'hihu'});
     await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(played, ['boing']);
+    assert.deepEqual(played, ['paham']);
     playCue(ctx, true, 1);
-    assert.deepEqual(played, ['boing', 'recording']);
+    assert.deepEqual(played, ['paham', 'hihu']);
 });

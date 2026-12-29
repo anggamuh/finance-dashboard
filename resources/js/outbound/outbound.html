@@ -430,7 +430,7 @@
             <label><input type="checkbox" :checked="cfg.checkStore!==false" @change="cfg.checkStore=$event.target.checked" /> Konfirmasi jika resi cocok dengan toko lain</label>
             <p>Berdasarkan daftar online yang sudah dimuat.</p>
             <label><input type="checkbox" v-model="cfg.sound" /> Suara</label>
-            <label v-if="cfg.sound"><input type="checkbox" :checked="cfg.meme!==false" @change="cfg.meme=$event.target.checked"> Suara meme · Hihu / Boing</label>
+            <label v-if="cfg.sound"><input type="checkbox" :checked="cfg.meme!==false" @change="cfg.meme=$event.target.checked"> Suara meme · Hihu / Paham!</label>
             <label v-if="cfg.sound">
                 Volume scanner · {{cfg.volume ?? 100}}%
                 <input type="range" min="0" max="100" step="5"
@@ -461,7 +461,7 @@
                 </button>
             </div>
             <p>
-                {{cfg.meme!==false?'Hihu saat masuk antrean HP. Boing untuk duplikat.':'Satu bunyi tinggi saat masuk antrean HP. Dua bunyi rendah untuk duplikat.'}}
+                {{cfg.meme!==false?'Hihu saat masuk antrean HP. Paham! untuk duplikat.':'Satu bunyi tinggi saat masuk antrean HP. Dua bunyi rendah untuk duplikat.'}}
                 Cek status Tersimpan untuk konfirmasi server.
             </p>
         </article>
