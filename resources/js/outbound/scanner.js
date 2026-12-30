@@ -1,3 +1,4 @@
+import { confirmShared } from './scan-status.js';
 import { nativeReader } from './camera.js';
 import { sharpenBars, detailStrength } from './clarity.js';
 import decoderUrl from './barcode-worker.js?worker&url';
@@ -79,7 +80,8 @@ function surface() {
         return ctx;
     };
 }
-export function scan(video, spx, onCode, camera) {
+export function scan(video, spx, onCode, camera, shared = () => false) {
+    const confirmed = confirmShared();
     const native = nativeReader(spx ? globalThis.BarcodeDetector : null);
     const reader = createReader(),
         center = surface(),
@@ -172,7 +174,10 @@ export function scan(video, spx, onCode, camera) {
             misses = code ? 0 : misses + 1;
             if (!halt && code) {
                 const now = performance.now();
-                if (code !== last || now - seen > 950) onCode(code);
+                if (code !== last || now - seen > 950) {
+                    if (!confirmed(code, shared(code), now)) return;
+                    onCode(code);
+                }
                 seen = now;
                 last = code;
             }

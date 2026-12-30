@@ -1,4 +1,5 @@
 import './style.css';
+import { currentScan, duplicateSource } from './scan-status.js';
 import { cameraRequest, cameraSession, profileName } from './camera.js';
 import { receiptBatch, stampTickets } from './receipts.js';
 import { sendWhenFree } from './retry.js';
@@ -129,6 +130,9 @@ const app = createApp({
         updated: '',
         error: '',
         msg: '',
+        latestScan: null,
+        latestGroup: [],
+        syncAlerts: [],
         busy: false,
         syncWait: '',
         starting: false,
@@ -245,7 +249,12 @@ const app = createApp({
         },
         clearable() {
             return this.visibleHistory.filter((r) =>
-                ['Tersimpan', 'Sudah ada', 'Cek toko lain'].includes(r.state),
+                [
+                    'Tersimpan',
+                    'Sudah ada',
+                    'Cek toko lain',
+                    'Ada setelah cek ulang',
+                ].includes(r.state),
             );
         },
         pending() {
@@ -446,13 +455,15 @@ const app = createApp({
             const fresh = collectFrame(this.batch, frame.codes, this.ignored);
             this.frame = frame;
             if (!fresh.length) return;
+            this.latestGroup = [];
             this.batch.push(...fresh);
             const available = this.candidates.filter(
                 (r) => fresh.includes(r.code) && !r.reason,
             );
             this.selectedCodes.push(...available.map((r) => r.code));
-            this.lastSeen = fresh.at(-1);
+            this.lastSeen = available.at(-1)?.code ?? fresh.at(-1);
             if (
+                !available.length &&
                 this.candidates.some(
                     (r) => fresh.includes(r.code) && r.reason === 'Duplikat',
                 )
@@ -512,6 +523,8 @@ const app = createApp({
                 this.msg = 'Penyimpanan HP penuh. Resi belum disimpan.';
                 return;
             }
+            this.latestScan = null;
+            this.latestGroup = this.rows.slice(0, items.length);
             this.ignored = [...this.batch];
             this.clearBatch();
             this.msg = items.length + ' resi · Masuk antrean HP';
@@ -841,46 +854,60 @@ const app = createApp({
                                 }[j.result[i]] || 'Antre';
                             r.retrying =
                                 j.result[i] === 'queued' && !!j.retrying;
-                            if (
-                                j.result[i] === 'queued' &&
-                                this.msg.startsWith(r.code)
-                            )
-                                this.msg = r.code + ' · Antre server';
-                            if (['exists', 'other'].includes(j.result[i])) {
-                                this.msg =
-                                    'Duplikat · ' +
-                                    r.code +
-                                    (j.result[i] === 'other'
-                                        ? ' di toko lain'
-                                        : '');
-                                if (
-                                    !j.result
-                                        .slice(0, i)
-                                        .some((result) =>
-                                            ['exists', 'other'].includes(
-                                                result,
-                                            ),
-                                        )
-                                )
-                                    this.feedback(false, true);
+                            const latest = currentScan(
+                                r,
+                                this.latestScan,
+                                this.day,
+                                this.shop,
+                            );
+                            const status = j.result[i];
+                            if (status === 'exists' && j.rechecked?.[i]) {
+                                r.state = 'Ada setelah cek ulang';
+                                if (latest) this.msg = r.code + ' · ' + r.state;
+                                else this.noteSync(r, r.state);
                             } else if (
-                                j.result[i] === 'ok' &&
-                                this.msg.startsWith(r.code)
-                            )
-                                this.msg = r.code + ' · Tersimpan';
+                                status === 'exists' ||
+                                status === 'other'
+                            ) {
+                                const index =
+                                    j.data?.findIndex((store) =>
+                                        store.scan.includes(r.code),
+                                    ) ?? -1;
+                                const source =
+                                    index >= 0 ? this.names[index] : 'server';
+                                if (latest) {
+                                    this.msg =
+                                        'Duplikat · ' + r.code + ' · ' + source;
+                                    this.feedback(false, true);
+                                } else {
+                                    this.noteSync(r, 'Duplikat · ' + source);
+                                }
+                            } else if (latest) {
+                                this.msg = r.code + ' · ' + r.state;
+                            }
                         });
                         if (date === this.day && items.length && j.data) {
+                            const group = this.latestGroup;
                             if (
-                                this.msg.endsWith(' resi · Masuk antrean HP') &&
-                                !this.pending.some(
-                                    (r) =>
-                                        r.date === date && r.shop === this.shop,
+                                group.length &&
+                                group[0].date === date &&
+                                group[0].shop === this.shop &&
+                                group.some((row) => items.includes(row)) &&
+                                group.every(
+                                    (row) => !row.state.startsWith('Antre'),
                                 )
                             ) {
-                                this.msg = this.msg.replace(
-                                    'Masuk antrean HP',
-                                    'Tersimpan',
-                                );
+                                const saved = group.filter(
+                                    (row) => row.state === 'Tersimpan',
+                                ).length;
+                                this.msg =
+                                    saved === group.length
+                                        ? saved + ' resi · Tersimpan'
+                                        : saved +
+                                          ' tersimpan · ' +
+                                          (group.length - saved) +
+                                          ' perlu dicek';
+                                this.latestGroup = [];
                             }
                             for (const { shop, count } of milestones(
                                 j.data,
@@ -924,6 +951,13 @@ const app = createApp({
                           ? 8000
                           : 2400,
                 );
+        },
+        noteSync(row, text) {
+            const day = row.date.replace(/(\d{2})(\d{2})(\d{4})/, '$1/$2/$3');
+            this.syncAlerts.unshift(
+                day + ' · ' + row.time + ' · ' + row.code + ' · ' + text,
+            );
+            this.syncAlerts.length = Math.min(5, this.syncAlerts.length);
         },
         clearHistory() {
             const remove = new Set(this.clearable);
@@ -1115,6 +1149,8 @@ const app = createApp({
         },
         add(raw, confirmed = false) {
             if (this.choosing) return;
+            this.latestScan = null;
+            this.latestGroup = [];
             const code = raw.trim().toUpperCase(),
                 folder = this.cfg.folders[this.shop];
             if (!this.validTarget()) return;
@@ -1123,14 +1159,15 @@ const app = createApp({
                 this.feedback(false);
                 return;
             }
-            const other = toRaw(this.rows).find(
-                (r) => r.date === this.day && r.code === code,
+            const source = duplicateSource(
+                toRaw(this.rows),
+                this.cache[this.day],
+                this.day,
+                code,
+                this.names,
             );
-            if (
-                other ||
-                this.cache[this.day]?.some((s) => s.scan.includes(code))
-            ) {
-                this.msg = 'Duplikat · ' + code;
+            if (source) {
+                this.msg = 'Duplikat · ' + code + ' · ' + source;
                 this.feedback(false, true);
                 return;
             }
@@ -1175,6 +1212,7 @@ const app = createApp({
                 this.error = 'Penyimpanan HP penuh. Scan gagal.';
                 return;
             }
+            this.latestScan = this.rows[0];
             this.msg = code + ' · Masuk antrean HP';
             this.feedback(true);
             this.sync();
@@ -1242,7 +1280,21 @@ const app = createApp({
                           },
                           camera,
                       )
-                    : scan(video, this.spx, (code) => this.add(code), camera);
+                    : scan(
+                          video,
+                          this.spx,
+                          (code) => this.add(code),
+                          camera,
+                          (code) =>
+                              this.cache[this.day]?.some((store) =>
+                                  store.scan.includes(code),
+                              ) &&
+                              !this.rows.some(
+                                  (row) =>
+                                      row.date === this.day &&
+                                      row.code === code,
+                              ),
+                      );
                 this.autoLight = !!cap.torch && this.cfg.autoFlash !== false;
                 const stopMeter = this.autoLight
                     ? watchTorch(
@@ -1282,6 +1334,8 @@ const app = createApp({
         },
         stop() {
             session++;
+            this.latestScan = null;
+            this.latestGroup = [];
             this.cameraInfo = '';
             this.ignored = [];
             this.clearBatch();

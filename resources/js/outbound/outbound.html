@@ -198,11 +198,16 @@
             <div
                 role="status"
                 class="notice"
-                :class="{dup:msg.startsWith('Duplikat'),ok:msg.includes(' · ')&&!msg.startsWith('Duplikat')}"
+                :class="{dup:msg.startsWith('Duplikat'),ok:msg.includes(' · ')&&!msg.startsWith('Duplikat')&&!msg.includes('perlu dicek')&&!msg.includes('cek ulang')}"
                 v-if="msg"
             >
                 {{msg}}
             </div>
+            <aside v-if="syncAlerts.length" class="syncAlerts" role="status">
+                <strong>Periksa hasil sinkronisasi</strong>
+                <div v-for="entry in syncAlerts">{{entry}}</div>
+                <button type="button" class="link" @click="syncAlerts=[]">Tutup</button>
+            </aside>
         </div>
         <div class="stack" :inert="expanded">
             <article>
