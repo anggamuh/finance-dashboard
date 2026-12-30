@@ -127,10 +127,21 @@ class OutboundController extends Controller
         }
         $snapshot = $this->snapshot($day, $remote);
 
+        // A lost Sheets reply can leave our own write visible on retry.
+        // Keep "exists" and ownership intact, but flag uncertain attribution.
+        $uncertain = $rows->filter(fn ($row) => $remote && $row->result === 'exists' && $row->attempts > 0);
+        if ($uncertain->isNotEmpty()) {
+            $confirmed = DB::table('outbound_receipts')->where('day', $day)
+                ->where('uses_sheets', true)->where('result', 'ok')
+                ->whereIn('code', $uncertain->pluck('code'))->pluck('code');
+            $uncertain = $uncertain->reject(fn ($row) => $confirmed->containsStrict($row->code));
+        }
+
         return response()->json([
             'ok' => true,
             'data' => $snapshot?->getData(true)['data'],
             'result' => array_map(fn ($ticket) => $rows[$ticket]->result ?? 'queued', $tickets),
+            'rechecked' => array_map(fn ($ticket) => $uncertain->has($ticket), $tickets),
             'retrying' => $pending->contains(fn ($row) => $row->attempts > 0),
         ]);
     }

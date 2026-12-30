@@ -183,3 +183,46 @@ test('drain finishes several batches without any phones left open', function () 
     $this->assertDatabaseMissing('outbound_receipts', ['result' => null]);
     $this->postJson('/outbound/sync', $batch)->assertJsonCount(67, 'data.0.scan');
 });
+
+test('phones on one account and shop confirm distinct labels independently', function () {
+    $url = 'https://script.google.com/macros/s/mock/exec';
+    config(['outbound.key' => 'test-secret', 'outbound.url' => $url]);
+    $stores = array_fill(0, 4, ['scan' => [], 'online' => []]);
+    $stores[0]['scan'] = ['SPXTEST0001', 'SPXTEST0002'];
+    Http::fake([$url => Http::response(['ok' => true, 'data' => $stores, 'result' => ['ok', 'ok']])]);
+    $a = $this->scan + ['tickets' => [(string) Str::uuid()]];
+    $b = $this->scan + ['tickets' => [(string) Str::uuid()]];
+    $b['items'][0]['code'] = 'SPXTEST0002';
+    $this->actingAs($this->operator);
+    foreach ([$a, $b] as $request) {
+        $this->postJson('/outbound/sync', $request)->assertJsonPath('result.0', 'queued');
+    }
+    $this->artisan('outbound:drain')->assertSuccessful();
+    foreach ([$b, $a] as $request) {
+        $this->postJson('/outbound/sync', $request)->assertJsonPath('result.0', 'ok')->assertJsonPath('rechecked.0', false);
+    }
+    Http::assertSentCount(1);
+});
+
+test('a retry finding an existing label preserves the conflict and checks for another receipt', function (bool $prior) {
+    $url = 'https://script.google.com/macros/s/mock/exec';
+    config(['outbound.key' => 'test-secret', 'outbound.url' => $url]);
+    $stores = array_fill(0, 4, ['scan' => [], 'online' => []]);
+    $stores[0]['scan'][] = 'SPXTEST0001';
+    $sequence = Http::sequence();
+    if ($prior) {
+        $sequence->push(['ok' => true, 'data' => $stores, 'result' => ['ok']]);
+    }
+    Http::fake([$url => $sequence->push(['error' => 'lost'])->push(['ok' => true, 'data' => $stores, 'result' => ['exists']])]);
+    $this->actingAs($this->operator);
+    if ($prior) {
+        $this->postJson('/outbound/sync', $this->scan + ['tickets' => [(string) Str::uuid()]])->assertOk();
+        $this->artisan('outbound:drain')->assertSuccessful();
+    }
+    $a = $this->scan + ['tickets' => [(string) Str::uuid()]];
+    $this->postJson('/outbound/sync', $a)->assertJsonPath('result.0', 'queued');
+    $this->artisan('outbound:drain')->assertSuccessful();
+    $this->travel(10)->seconds();
+    $this->artisan('outbound:drain')->assertSuccessful();
+    $this->postJson('/outbound/sync', $a)->assertJsonPath('result.0', 'exists')->assertJsonPath('rechecked.0', ! $prior);
+})->with([true, false]);

@@ -1047,3 +1047,14 @@ label.cameraChoice {
     margin: 0;
     overflow-wrap: anywhere;
 }
+
+.syncAlerts {
+    padding: 10px 12px;
+    border-radius: 12px;
+    color: #714600;
+    background: #fff0ce;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+    max-height: 116px;
+    overflow-y: auto;
+}
