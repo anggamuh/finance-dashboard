@@ -25,6 +25,12 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        Gate::define('angga', fn (User $user) =>
+            \Illuminate\Support\Facades\Schema::hasTable('personal_workspace_roles')
+            && \Illuminate\Support\Facades\DB::table('personal_workspace_roles')
+                ->where('role', 'angga')->where('user_id', $user->getKey())->exists()
+        );
+
         foreach (['finance' => 'finance', 'outbound' => 'warehouse'] as $app => $role) {
             Gate::define($app, fn (User $user) => in_array($user->workspace_role, ['owner', 'super_admin', $role], true)
             );

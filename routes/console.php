@@ -14,8 +14,24 @@ Artisan::command('inspire', function () {
 Artisan::command('workspace:role {email} {role}', function () {
     $user = User::where('email', $this->argument('email'))->first();
     $role = $this->argument('role');
+    if ($user && $role === 'angga') {
+        $roles = DB::table('personal_workspace_roles')->where('role', 'angga');
+        if (! $roles->exists()) {
+            DB::table('personal_workspace_roles')->insertOrIgnore([
+                'role' => 'angga', 'user_id' => $user->getKey(),
+            ]);
+        }
+        if (! $roles->where('user_id', $user->getKey())->exists()) {
+            $this->error('Role angga sudah terikat ke akun lain atau gagal disimpan.');
+
+            return 1;
+        }
+        $this->info('Role tambahan angga aktif. Akses kantor tidak berubah.');
+
+        return 0;
+    }
     if (! $user || ! in_array($role, ['owner', 'super_admin', 'finance', 'warehouse', 'pending'], true)) {
-        $this->error('Periksa akun dan peran (owner, super_admin, finance, warehouse, pending).');
+        $this->error('Periksa akun dan peran (owner, super_admin, finance, warehouse, pending, angga).');
 
         return 1;
     }
