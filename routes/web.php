@@ -27,6 +27,11 @@ use Illuminate\Support\Facades\Route;
 Route::view('/', 'welcome')->name('welcome');
 
 Route::middleware([Authenticate::class])->group(function () {
+    Route::middleware('can:angga')->group(function () {
+        Route::get('/angga', [\App\Http\Controllers\AnggaController::class, 'show'])->name('angga');
+        Route::post('/angga/sync', [\App\Http\Controllers\AnggaController::class, 'save'])
+            ->middleware('throttle:60,1')->name('angga.sync');
+    });
     Route::view('/workspace', 'workspace')->name('workspace');
     Route::prefix('outbound')->middleware('can:outbound')->name('outbound.')->group(function () {
         Route::redirect('/', '/outbound/dashboard');

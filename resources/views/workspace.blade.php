@@ -31,11 +31,21 @@
                 <strong>Buka Outbound <x-heroicon-o-arrow-right /></strong>
             </a>
         @endcan
+        @can('angga')
+            <a href="{{ route('angga') }}">
+                <x-heroicon-o-banknotes />
+                <h2>NEXUS Finance</h2>
+                <p>Dompet, anggaran, dan tabungan pribadi.</p>
+                <strong>Buka NEXUS <x-heroicon-o-arrow-right /></strong>
+            </a>
+        @endcan
     </section>
+    @cannot('angga')
     @cannot('finance')
         @cannot('outbound')
             <p>Akun ini belum punya akses aplikasi. Hubungi admin untuk mengaktifkan peranmu.</p>
         @endcannot
+    @endcannot
     @endcannot
 </main>
 </body>
