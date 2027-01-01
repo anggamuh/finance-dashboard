@@ -14,8 +14,6 @@
             aria-label="Tanggal"
             type="date"
             required
-            :min="sheets?'2026-01-01':null"
-            :max="sheets?'2026-12-31':null"
             :disabled="busy && page===5"
             v-model="date"
             @change="stop"

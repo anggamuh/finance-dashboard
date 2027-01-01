@@ -27,7 +27,24 @@ OUTBOUND_SHEETS_URL=
 OUTBOUND_SHEETS_KEY=
 ```
 
-Jika keduanya kosong, aplikasi memakai database saja. Dalam mode Sheets, Apps Script lama tetap menjadi sumber utama scan dan daftar online. Aplikasi menyimpan salinan harian di database untuk laporan. Skrip lama hanya mendukung tahun 2026. Jangan pindah sumber saat sudah ada scan pada tanggal yang sama. Tidak ada pemindahan otomatis data lokal ke Google Sheets. Gunakan cache bersama yang mendukung lock, misalnya database atau Redis.
+Jika keduanya kosong, aplikasi memakai database saja. Dalam mode Sheets, Apps Script lama tetap menjadi sumber utama scan dan daftar online. Aplikasi menyimpan salinan harian di database untuk laporan. Perbarui validasi tanggal Apps Script sebelum memakai tahun berikutnya. Jangan pindah sumber saat sudah ada scan pada tanggal yang sama. Tidak ada pemindahan otomatis data lokal ke Google Sheets. Gunakan cache bersama yang mendukung lock, misalnya database atau Redis.
+
+## Pergantian tahun di Google Sheets
+
+Untuk memakai spreadsheet yang sama lintas tahun, buka project Apps Script yang dipakai URL server. Di dalam `doPost`, ganti **hanya** baris yang berisi `Pilih tanggal tahun 2026` dengan kode ini. Biarkan pemeriksaan kunci, ID spreadsheet, dan penguncian tetap seperti semula.
+
+```js
+if (!/^\d{8}$/.test(p.date) || !['read','create','add','undo'].includes(p.action)) {
+  return reply({error:'Periksa tanggal dan aksi'})
+}
+const isoDay = p.date.slice(4)+'-'+p.date.slice(2,4)+'-'+p.date.slice(0,2)
+const checkDay = new Date(isoDay+'T00:00:00Z')
+if (isNaN(checkDay.getTime()) || checkDay.toISOString().slice(0,10) !== isoDay) {
+  return reply({error:'Tanggal tidak valid'})
+}
+```
+
+Simpan lalu pilih **Terapkan → Kelola deployment → Edit → Versi baru → Terapkan** pada deployment yang sudah digunakan server. URL dan kunci tetap sama. Setelah web diperbarui, buka Pengaturan Outbound, periksa tanggal, lalu pilih **Siapkan tab 01012027** untuk 1 Januari 2027. Tab baru memakai template `MASTER OF COPY`. Pastikan rumus template sesuai dengan tahun baru. Jika memakai file tahunan terpisah, sesuaikan pemilihan spreadsheet berdasarkan tahun di Apps Script sebelum menyiapkan tab.
 
 ## Operasional
 
