@@ -226,3 +226,16 @@ test('a retry finding an existing label preserves the conflict and checks for an
     $this->artisan('outbound:drain')->assertSuccessful();
     $this->postJson('/outbound/sync', $a)->assertJsonPath('result.0', 'exists')->assertJsonPath('rechecked.0', ! $prior);
 })->with([true, false]);
+
+test('Sheets receives the complete tab date across years and rejects invalid days', function () {
+    $url = 'https://script.google.com/macros/s/mock/exec';
+    config(['outbound.key' => 'test-secret', 'outbound.url' => $url]);
+    Http::fake([$url => Http::response(['ok' => true, 'data' => array_fill(0, 4, ['scan' => [], 'online' => []]), 'result' => []])]);
+    $this->actingAs($this->operator);
+    foreach (['31122026', '01012027', '29022028'] as $date) {
+        $this->postJson('/outbound/sync', ['date' => $date, 'action' => 'create'])->assertOk();
+        Http::assertSent(fn ($request) => $request['date'] === $date && $request['action'] === 'create');
+    }
+    $this->postJson('/outbound/sync', ['date' => '29022027', 'action' => 'create'])->assertUnprocessable();
+    Http::assertSentCount(3);
+});

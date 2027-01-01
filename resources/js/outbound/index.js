@@ -1137,12 +1137,9 @@ const app = createApp({
             const folder = this.cfg.folders[this.shop];
             if (
                 !/^\d{8}$/.test(this.day) ||
-                (this.sheets && !this.day.endsWith('2026')) ||
                 !/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$/.test(folder)
             ) {
-                this.msg = this.sheets
-                    ? 'Cek tanggal tahun 2026 dan nama folder'
-                    : 'Cek tanggal dan nama folder';
+                this.msg = 'Cek tanggal dan nama folder';
                 return false;
             }
             return true;
